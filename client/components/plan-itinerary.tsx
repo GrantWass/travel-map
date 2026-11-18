@@ -255,6 +255,27 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collectionName, open, defaultStartDate, defaultEndDate]);
 
+  // Travel added or re-dated after the first load: place it too. Without this a
+  // newly dated ferry is neither on the calendar nor in the add list.
+  const datedTravelSignature = sources
+    .filter((source) => source.sourceType === "journey" && travelLegs(source).length > 0)
+    .map((source) => `${source.sourceId}:${source.defaultDate}:${source.defaultTime ?? ""}:${source.returnDate ?? ""}`)
+    .join("|");
+  useEffect(() => {
+    if (!open || loading || loadedCollection.current !== collectionName) return;
+    const placement = placeDatedTravel<Draft>(drafts, sourcesRef.current, (fields) => ({ key: nextKey(), ...fields } as Draft));
+    if (placement.placed.length === 0) return;
+    const days = placement.drafts.flatMap((item) => [item.dayDate, item.endDayDate]).filter((day): day is string => Boolean(day)).sort();
+    const nextStart = days[0] && days[0] < startDate ? days[0] : startDate;
+    const nextEnd = days.length && days[days.length - 1] > endDate ? days[days.length - 1] : endDate;
+    setDrafts(placement.drafts);
+    if (nextStart !== startDate || nextEnd !== endDate) updateTripDates(nextStart, nextEnd);
+    setNotice(`Placed ${placement.placed.length === 1 ? placement.placed[0] : `${placement.placed.length} travel items`} on ${placement.placed.length === 1 ? "its" : "their"} booked dates.`);
+    if (!isDirty) void persist(placement.drafts, nextStart, nextEnd, true);
+    // Runs when dated travel changes (or the panel opens), not on every draft edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, loading, datedTravelSignature]);
+
   const sourceMap = useMemo(
     () => new Map(sources.map((source) => [`${source.sourceType}-${source.sourceId}`, source])),
     [sources],

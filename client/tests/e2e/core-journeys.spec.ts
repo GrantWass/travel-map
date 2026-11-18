@@ -194,3 +194,53 @@ test("travel form fits a narrow drawer, reads booking links, and dated travel la
   await expect.poll(() => savedItinerary?.items[0]).toMatchObject({ source_type: "journey", day_date: "2026-09-02", start_time: "08:15" });
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
 });
+
+test("travel added after the itinerary was opened is placed on its date", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith("desktop"), "One browser is sufficient");
+  const user = { user_id: 1, name: "Test Traveler", email: "test@example.com", verified: true, completed_onboarding_tours: ["welcome", "map", "explore", "owner-filter", "plans", "profile", "friends", "add-trip"] };
+  const customItems = [
+    { custom_item_id: 11, title: "Harbor", address: "1 Dock St", latitude: 41.88, longitude: -87.63, collection_name: "Chicago", item_type: "activity" },
+    { custom_item_id: 12, title: "Island", address: "2 Shore Rd", latitude: 41.89, longitude: -87.62, collection_name: "Chicago", item_type: "activity" },
+  ];
+  const plans = { saved_activity_ids: [], saved_lodging_ids: [], saved_items: [], custom_items: customItems, journeys: [] as unknown[], collections: ["Chicago"] };
+  let saved: { items: Array<{ source_type: string; day_date: string }> } | null = null;
+  await page.addInitScript((cachedUser) => window.localStorage.setItem("travel-map.session-user.v1", JSON.stringify(cachedUser)), user);
+  await page.route("http://localhost:5001/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/users/me/plans/journeys" && route.request().method() === "POST") {
+      plans.journeys = [{ journey_id: 41, outbound_legs: [], return_legs: [], travelers: [], ...route.request().postDataJSON() }];
+      return route.fulfill({ json: plans });
+    }
+    if (url.pathname === "/users/me/plans/collections/Chicago/itinerary") {
+      if (route.request().method() === "PUT") {
+        saved = route.request().postDataJSON();
+        return route.fulfill({ json: { items: saved!.items.map((item, i) => ({ plan_itinerary_item_id: i + 1, position: i, ...item })), start_date: "2026-09-01", end_date: "2026-09-05" } });
+      }
+      return route.fulfill({ json: { items: [], start_date: "2026-09-01", end_date: "2026-09-05" } });
+    }
+    if (url.pathname === "/users/me/plans") return route.fulfill({ json: plans });
+    if (url.pathname === "/trips/deferred-ids") return route.fulfill({ json: { trip_ids: [] } });
+    if (url.pathname === "/trips/children-batch") return route.fulfill({ json: { children: [] } });
+    if (url.pathname === "/trips") return route.fulfill({ json: { trips: [] } });
+    return route.fulfill({ status: 404, json: { error: "not found" } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open plans" }).click();
+  await page.getByTitle('Open "Chicago"').click();
+  await page.getByRole("button", { name: "Open itinerary for Chicago" }).click();
+  await page.getByRole("button", { name: "Close itinerary panel" }).click();
+
+  await page.getByRole("button", { name: "Add travel" }).click();
+  await page.getByRole("radio", { name: "Ferry" }).click();
+  await page.getByRole("group", { name: "From" }).getByRole("button", { name: "Harbor", exact: true }).click();
+  await page.getByRole("group", { name: "To" }).getByRole("button", { name: "Island", exact: true }).click();
+  await page.getByLabel("Departure date").fill("2026-09-07");
+  await page.getByLabel("Departure time").fill("10:30");
+  await page.getByRole("button", { name: "Add ferry", exact: true }).click();
+
+  await page.getByRole("button", { name: "Open itinerary for Chicago" }).click();
+  await expect(page.getByText(/Placed Harbor → Island on its booked dates/)).toBeVisible();
+  // The ferry is after the old window, so the window stretches to include it.
+  await expect.poll(() => saved?.items[0]).toMatchObject({ source_type: "journey", day_date: "2026-09-07" });
+});
