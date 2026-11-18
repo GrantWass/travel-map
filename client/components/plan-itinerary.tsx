@@ -74,7 +74,7 @@ interface PlanItineraryProps {
   defaultEndDate?: string | null;
 }
 
-const HOUR_HEIGHT = 32;
+const HOUR_HEIGHT = 26;
 
 function formatHour(hour: number) {
   if (hour === 0) return "12 AM";

@@ -94,3 +94,10 @@ test('travellers from different cities do not conflict; shared people do', () =>
   assert.equal(conflicts.length, 2);
   assert.deepEqual(conflicts.map((c) => c.people), [['Sam'], ['Alex']]);
 });
+
+test('overlapping travel with nobody named is not a conflict; the same named person is', () => {
+  const travel = (key, id, start, end) => draft(key, '2026-12-16', start, end, { sourceType: 'journey', sourceId: id });
+  const items = [travel('AUS-BKK', 1, '08:00', '23:00'), travel('DAD-BKK', 2, '18:00', '21:00')];
+  assert.equal(findConflicts(items, () => []).length, 0);
+  assert.equal(findConflicts(items, () => ['Sam']).length, 1);
+});

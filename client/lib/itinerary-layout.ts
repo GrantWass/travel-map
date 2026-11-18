@@ -162,7 +162,11 @@ export interface Conflict {
   people: string[] | null;
 }
 
-/** Timed items that overlap for at least one shared person. */
+/**
+ * Timed items that overlap for at least one shared person. Two pieces of travel
+ * at once usually means different people coming from different places, so those
+ * only clash when both name the same traveller.
+ */
 export function findConflicts<T extends ItineraryDraftLike>(drafts: T[], travelersOf: (item: T) => string[]): Conflict[] {
   const timed = drafts
     .filter((d) => d.dayDate && d.scheduleType === "time")
@@ -176,6 +180,8 @@ export function findConflicts<T extends ItineraryDraftLike>(drafts: T[], travele
       if (first.sourceType && first.sourceType === second.sourceType && first.sourceId === second.sourceId) continue;
       const peopleA = travelersOf(first);
       const peopleB = travelersOf(second);
+      const bothTravel = first.sourceType === "journey" && second.sourceType === "journey";
+      if (bothTravel && (peopleA.length === 0 || peopleB.length === 0)) continue;
       if (!sharePeople(peopleA, peopleB)) continue;
       const shared = peopleA.length === 0 ? peopleB : peopleB.length === 0 ? peopleA : peopleA.filter((n) => peopleB.some((m) => m.toLowerCase() === n.toLowerCase()));
       conflicts.push({ a: first.key, b: second.key, day: second.dayDate!, people: shared.length ? shared : null });
