@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:international": "node --test tests/unit/international.cjs",
+    "test:unit": "node --test tests/unit/*.cjs"
   },
   "dependencies": {
     "@radix-ui/react-aspect-ratio": "1.1.8",

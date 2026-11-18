@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import type { TripActivity, TripLodging, Trip } from "@/lib/api-types";
 import type { SavedActivityEntry, SavedLodgingEntry } from "@/lib/client-types";
-import type { CustomPlanItem, PlanFlight, SavedPlanItem } from "@/lib/api-client";
+import type { CustomPlanItem, PlanCollectionDetail, PlanJourney, SavedPlanItem } from "@/lib/api-client";
 import { getLocationKey, getTripTimestamp } from "@/lib/utils";
 import {
     fetchDeferredTripsWithChildren,
@@ -29,8 +29,9 @@ interface TripMapStoreState {
     savedLodgingIds: number[];
     savedItems: SavedPlanItem[];
     customItems: CustomPlanItem[];
-    flights: PlanFlight[];
+    journeys: PlanJourney[];
     collections: string[];
+    collectionDetails: PlanCollectionDetail[];
     isLoadingTrips: boolean;
     isLoadingTripById: boolean;
     loadTrips: (initialPublicTrips?: Trip[], initialDeferredTripIds?: number[]) => Promise<void>;
@@ -54,8 +55,9 @@ interface TripMapStoreState {
     setSavedLodgingIds: (ids: number[]) => void;
     setSavedItems: (items: SavedPlanItem[]) => void;
     setCustomItems: (items: CustomPlanItem[]) => void;
-    setFlights: (flights: PlanFlight[]) => void;
+    setJourneys: (journeys: PlanJourney[]) => void;
     setCollections: (collections: string[]) => void;
+    setCollectionDetails: (details: PlanCollectionDetail[]) => void;
     setSelectedCollection: (name: string | null) => void;
     toggleSavedActivityId: (id: number) => void;
     toggleSavedLodgingId: (id: number) => void;
@@ -151,8 +153,9 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
     savedLodgingIds: [],
     savedItems: [],
     customItems: [],
-    flights: [],
+    journeys: [],
     collections: [],
+    collectionDetails: [],
     isLoadingTrips: true,
     isLoadingTripById: false,
     loadTrips: async (initialPublicTrips?: Trip[], initialDeferredTripIds?: number[]) => {
@@ -341,8 +344,9 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
     setSavedLodgingIds: (savedLodgingIds) => set({ savedLodgingIds }),
     setSavedItems: (savedItems) => set({ savedItems }),
     setCustomItems: (customItems) => set({ customItems }),
-    setFlights: (flights) => set({ flights }),
+    setJourneys: (journeys) => set({ journeys }),
     setCollections: (collections) => set({ collections }),
+    setCollectionDetails: (collectionDetails) => set({ collectionDetails }),
     setSelectedCollection: (selectedCollection) => set({ selectedCollection }),
     toggleSavedActivityId: (id) =>
         set((state) => ({

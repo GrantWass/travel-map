@@ -21,7 +21,7 @@ const FriendsModal = dynamic(() => import("@/components/friends-modal"));
 
 import OwnerFilterSlider from "@/components/owner-filter-slider";
 import { buildSignupHref, getInviteTokenFromSearch, getStoredInviteToken, persistInviteToken } from "@/lib/auth-navigation";
-import { toUserProfileFromApi, addCustomPlanItem, addPlanFlight, createPlanCollection, createPlanShare, deleteCustomPlanItem, deletePlanCollection, deletePlanFlight, deleteTrip, getUnreadCommentCounts, getSavedPlans, getTripFull, getUserProfile, markTripCommentsRead, moveActivityToCollection, moveCustomPlanItemToCollection, moveLodgingToCollection, movePlanFlightToCollection, updateCustomPlanItem, updatePlanFlight, toggleSavedActivity as toggleSavedActivityApi, toggleSavedLodging as toggleSavedLodgingApi } from "@/lib/api-client";
+import { toUserProfileFromApi, addCustomPlanItem, addPlanJourney, deletePlanJourney, updatePlanJourney, createPlanCollection, deleteCustomPlanItem, deletePlanCollection, deleteTrip, getUnreadCommentCounts, getSavedPlans, getTripFull, getUserProfile, markTripCommentsRead, moveActivityToCollection, moveCustomPlanItemToCollection, moveLodgingToCollection, updateCustomPlanItem, updatePlanCollectionDates, toggleSavedActivity as toggleSavedActivityApi, toggleSavedLodging as toggleSavedLodgingApi } from "@/lib/api-client";
 import type { TripActivity, Trip, TripLodging, User } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/components/ui/use-mobile";
@@ -122,11 +122,13 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     const setSavedLodgingIds = useTripMapStore((state) => state.setSavedLodgingIds);
     const setSavedItems = useTripMapStore((state) => state.setSavedItems);
     const setCustomItems = useTripMapStore((state) => state.setCustomItems);
-    const setFlights = useTripMapStore((state) => state.setFlights);
+    const setJourneys = useTripMapStore((state) => state.setJourneys);
     const setCollections = useTripMapStore((state) => state.setCollections);
+    const setCollectionDetails = useTripMapStore((state) => state.setCollectionDetails);
     const collections = useTripMapStore((state) => state.collections);
+    const collectionDetails = useTripMapStore((state) => state.collectionDetails);
     const customItems = useTripMapStore((state) => state.customItems);
-    const flights = useTripMapStore((state) => state.flights);
+    const journeys = useTripMapStore((state) => state.journeys);
     const selectedCollection = useTripMapStore((state) => state.selectedCollection);
     const setSelectedCollection = useTripMapStore((state) => state.setSelectedCollection);
     const toggleSavedActivityId = useTripMapStore((state) => state.toggleSavedActivityId);
@@ -187,9 +189,10 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
         setSavedLodgingIds(plans.saved_lodging_ids);
         setSavedItems(plans.saved_items ?? []);
         setCustomItems(plans.custom_items ?? []);
-        setFlights(plans.flights ?? []);
+        setJourneys(plans.journeys ?? []);
         setCollections(plans.collections ?? []);
-    }, [setSavedActivityIds, setSavedLodgingIds, setSavedItems, setCustomItems, setFlights, setCollections]);
+        setCollectionDetails(plans.collection_details ?? []);
+    }, [setSavedActivityIds, setSavedLodgingIds, setSavedItems, setCustomItems, setJourneys, setCollections, setCollectionDetails]);
 
     const withPlans = useCallback(
         (op: () => Promise<Awaited<ReturnType<typeof getSavedPlans>>>) => {
@@ -283,6 +286,14 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             }));
         return [...custom, ...saved] as TripLodging[];
     }, [selectedCollection, savedLodgings, customItems]);
+
+    const collectionJourneys = useMemo(() => {
+        if (selectedCollection === null) return [];
+        const showAllPlans = selectedCollection === ALL_PLANS_COLLECTION_SCOPE;
+        return journeys.filter(
+            (journey) => showAllPlans || (journey.collection_name ?? "") === selectedCollection,
+        );
+    }, [selectedCollection, journeys]);
 
     const selectedLocationContext = useMemo(
         () => deriveSelectedLocationContext(trips, selectedTrip),
@@ -1037,8 +1048,9 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                             savedActivities={savedActivities}
                             savedLodgings={savedLodgings}
                             customItems={customItems}
-                            flights={flights}
+                            journeys={journeys}
                             collections={collections}
+                            collectionDetails={collectionDetails}
                             selectedCollection={selectedCollection}
                             onSelectCollection={(scope) => {
                                 setSelectedCollection(scope);
@@ -1063,17 +1075,17 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                                             onMoveCustomItem={(itemId, collectionName) =>
                                 withPlans(() => moveCustomPlanItemToCollection(itemId, collectionName))
                             }
-                            onAddFlight={(payload) =>
-                                withPlans(() => addPlanFlight(payload))
+                            onAddJourney={(payload) =>
+                                withPlans(() => addPlanJourney(payload))
                             }
-                            onUpdateFlight={(flightId, patch) =>
-                                withPlans(() => updatePlanFlight(flightId, patch))
+                            onUpdateJourney={(journeyId, patch) =>
+                                withPlans(() => updatePlanJourney(journeyId, patch))
                             }
-                            onDeleteFlight={(flightId) =>
-                                withPlans(() => deletePlanFlight(flightId))
+                            onDeleteJourney={(journeyId) =>
+                                withPlans(() => deletePlanJourney(journeyId))
                             }
-                            onMoveFlight={(flightId, collectionName) =>
-                                withPlans(() => movePlanFlightToCollection(flightId, collectionName))
+                            onUpdateCollectionDates={(name, startDate, endDate) =>
+                                withPlans(() => updatePlanCollectionDates(name, startDate, endDate))
                             }
                             onToggleSavedActivity={(activityId) => {
                                 requirePlansAuth(() => {
@@ -1123,6 +1135,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         visibleTrips={mapPanels.showPlansPanel ? [] : filteredTrips}
                         collectionActivities={collectionActivities}
                         collectionLodgings={collectionLodgings}
+                        collectionJourneys={collectionJourneys}
                         collectionFocusKey={plansMapFocusKey}
                         onSelectTripById={(tripId) => {
                             void openTripById(tripId);
@@ -1148,7 +1161,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         </button>
                     )}
                     {/* Floating owner filter control (bottom-center) */}
-                    <div data-spotlight="owner-filter" className={`absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] flex -translate-x-1/2 transition-opacity duration-200 md:bottom-6 ${mapPanels.showSearchPanel ? "opacity-0 pointer-events-none" : "opacity-100"}`}>
+                    <div data-spotlight="owner-filter" className={`absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] flex -translate-x-1/2 transition-opacity duration-200 md:bottom-6 ${mapPanels.showSearchPanel ? "opacity-0 pointer-events-none" : "opacity-100"} ${mapPanels.showPlansPanel ? "max-md:pointer-events-none max-md:opacity-0" : ""}`}>
                         <div className="shadow-md backdrop-blur-sm rounded-full">
                             <OwnerFilterSlider value={ownerFilter} onChange={setOwnerFilter} />
                         </div>

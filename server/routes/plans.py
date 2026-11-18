@@ -7,24 +7,24 @@ from flask import Blueprint, current_app, jsonify, request
 
 from services.auth_service import get_authenticated_user, require_authenticated_user, to_nullable_string
 from services.plan_itinerary_service import list_plan_itinerary, replace_plan_itinerary
+from services.plan_journeys_service import JourneyNotFoundError, add_journey, delete_journey, update_journey
 from services.plans_service import (
     PlanNotFoundError,
     add_custom_item,
-    add_flight,
     create_collection,
     create_plan_share,
     delete_collection,
     delete_custom_item,
-    delete_flight,
+    find_plan_share,
     get_shared_plan,
     get_user_plans,
     move_custom_item_to_collection,
-    move_flight_to_collection,
     move_item_to_collection,
+    revoke_plan_share,
     toggle_saved_activity,
     toggle_saved_lodging,
     update_custom_item,
-    update_flight,
+    update_collection_dates,
 )
 
 plans_bp = Blueprint("plans", __name__)
@@ -87,6 +87,25 @@ def remove_collection(name: str):
     user = require_authenticated_user()
 
     plans = delete_collection(user["user_id"], name)
+    return jsonify(plans), 200
+
+
+@plans_bp.route("/users/me/plans/collection-dates", methods=["PATCH"])
+def set_collection_dates():
+    user = require_authenticated_user()
+
+    body = request.get_json(silent=True) or {}
+    name = to_nullable_string(body.get("collection_name"))
+    if not name:
+        return jsonify({"error": "Plan name is required."}), 400
+
+    try:
+        plans = update_collection_dates(
+            user["user_id"], name, body.get("start_date"), body.get("end_date"),
+        )
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
     return jsonify(plans), 200
 
 
@@ -214,78 +233,43 @@ def move_custom_plan_item_collection(custom_item_id: int):
     return jsonify(plans), 200
 
 
-@plans_bp.route("/users/me/plans/flights", methods=["POST"])
-def add_plan_flight():
+@plans_bp.route("/users/me/plans/journeys", methods=["POST"])
+def add_plan_journey():
     user = require_authenticated_user()
-
     body = request.get_json(silent=True) or {}
-    link_url = to_nullable_string(body.get("link_url"))
-    if link_url and not link_url.lower().startswith(("http://", "https://")):
-        return jsonify({"error": "link must start with http:// or https://"}), 400
-
     try:
-        plans = add_flight(
-            user["user_id"],
-            collection_name=to_nullable_string(body.get("collection_name")) or None,
-            link_url=link_url,
-            notes=to_nullable_string(body.get("notes")),
-            airline=to_nullable_string(body.get("airline")),
-            flight_number=to_nullable_string(body.get("flight_number")),
-            origin_code=to_nullable_string(body.get("origin_code")),
-            destination_code=to_nullable_string(body.get("destination_code")),
-            departure_date=to_nullable_string(body.get("departure_date")),
-            outbound_date=to_nullable_string(body.get("outbound_date")),
-            return_date=to_nullable_string(body.get("return_date")),
-            outbound_legs=body.get("outbound_legs"),
-            return_legs=body.get("return_legs"),
-            departure_time=to_nullable_string(body.get("departure_time")),
-            price=to_nullable_string(body.get("price")),
-            price_minor=body.get("price_minor"),
-            currency=to_nullable_string(body.get("currency")),
-        )
+        journey_id = add_journey(user["user_id"], to_nullable_string(body.get("collection_name")) or None, body)
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
+    plans = get_user_plans(user["user_id"])
+    plans["created_journey_id"] = journey_id
     return jsonify(plans), 201
 
 
-@plans_bp.route("/users/me/plans/flights/<int:flight_id>", methods=["PUT"])
-def update_plan_flight(flight_id: int):
+@plans_bp.route("/users/me/plans/journeys/<int:journey_id>", methods=["PUT", "PATCH"])
+def update_plan_journey(journey_id: int):
+    """Edit a journey. Sending only collection_name moves it to another plan."""
     user = require_authenticated_user()
-
     body = request.get_json(silent=True) or {}
-    if "link_url" in body:
-        link_url = to_nullable_string(body.get("link_url"))
-        if link_url and not link_url.lower().startswith(("http://", "https://")):
-            return jsonify({"error": "link must start with http:// or https://"}), 400
+    if "collection_name" in body:
+        body["collection_name"] = to_nullable_string(body.get("collection_name")) or None
     try:
-        plans = update_flight(user["user_id"], flight_id, body)
-    except PlanNotFoundError as error:
+        update_journey(user["user_id"], journey_id, body)
+    except JourneyNotFoundError as error:
         return jsonify({"error": str(error)}), 404
-    return jsonify(plans), 200
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    return jsonify(get_user_plans(user["user_id"])), 200
 
 
-@plans_bp.route("/users/me/plans/flights/<int:flight_id>", methods=["DELETE"])
-def delete_plan_flight(flight_id: int):
+@plans_bp.route("/users/me/plans/journeys/<int:journey_id>", methods=["DELETE"])
+def delete_plan_journey(journey_id: int):
     user = require_authenticated_user()
-
     try:
-        plans = delete_flight(user["user_id"], flight_id)
-    except PlanNotFoundError as error:
+        delete_journey(user["user_id"], journey_id)
+    except JourneyNotFoundError as error:
         return jsonify({"error": str(error)}), 404
-    return jsonify(plans), 200
-
-
-@plans_bp.route("/users/me/plans/flights/<int:flight_id>/collection", methods=["PATCH"])
-def move_plan_flight_collection(flight_id: int):
-    user = require_authenticated_user()
-
-    body = request.get_json(silent=True) or {}
-    collection_name = to_nullable_string(body.get("collection_name")) or None
-    try:
-        plans = move_flight_to_collection(user["user_id"], flight_id, collection_name)
-    except PlanNotFoundError as error:
-        return jsonify({"error": str(error)}), 404
-    return jsonify(plans), 200
+    return jsonify(get_user_plans(user["user_id"])), 200
 
 
 @plans_bp.route("/users/me/plans/share", methods=["POST"])
@@ -298,6 +282,29 @@ def share_plans():
         to_nullable_string(body.get("collection_name")) or None,
     )
     return jsonify(result), 201
+
+
+@plans_bp.route("/users/me/plans/share", methods=["GET"])
+def get_plan_share_status():
+    user = require_authenticated_user()
+
+    result = find_plan_share(
+        user["user_id"],
+        to_nullable_string(request.args.get("collection_name")) or None,
+    )
+    return jsonify(result), 200
+
+
+@plans_bp.route("/users/me/plans/share", methods=["DELETE"])
+def unshare_plans():
+    user = require_authenticated_user()
+
+    body = request.get_json(silent=True) or {}
+    result = revoke_plan_share(
+        user["user_id"],
+        to_nullable_string(body.get("collection_name")) or None,
+    )
+    return jsonify(result), 200
 
 
 # Public, unauthenticated read-only view of a shared plan.

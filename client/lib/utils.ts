@@ -70,52 +70,9 @@ export function getLocationKey(lat: number, lng: number): string {
     return `${lat.toFixed(6)}:${lng.toFixed(6)}`;
 }
 
-/**
- * Cleans a raw address string by normalizing state+zip and removing US/country/zip-only parts.
- * `maxParts` controls how many comma-separated segments to keep.
- * `fromEnd` — when true, keeps the *last* N parts instead of the first N (useful for "City, ST" labels).
- */
-export function formatAddress(
-  address: string | null | undefined,
-  maxParts = 3,
-  { fromEnd = false } = {},
-): string | null {
-  if (!address) return null;
-  const parts = address.split(",").map((p) => p.trim()).filter(Boolean);
-  const cleaned = parts
-    .map((part) => {
-      const stateZip = part.match(/^([A-Z]{2})\s+\d{5}(-\d{4})?$/i);
-      if (stateZip) return stateZip[1].toUpperCase();
-      return part;
-    })
-    .filter((part) => {
-      if (/^(USA|United States(?: of America)?|US)$/i.test(part)) return false;
-      if (/^\d{5}(-\d{4})?$/.test(part)) return false;
-      return true;
-    });
-  let displayParts = cleaned;
-
-  // Google place labels often repeat a POI followed by its street, neighborhood,
-  // city, region, and country. Keep the named place, but drop the street when the
-  // first segment is clearly the destination rather than the street address.
-  const looksLikeStreet = (part: string) =>
-    /^\d+\s/.test(part) || /^(?:calle|street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|drive|dr\.?|lane|ln\.?|highway|hwy\.?|route|rue|via)\b/i.test(part);
-  if (displayParts.length > maxParts && !looksLikeStreet(displayParts[0]) && looksLikeStreet(displayParts[1])) {
-    displayParts = [displayParts[0], ...displayParts.slice(2)];
-  }
-
-  // Prefer the more specific locality when adjacent levels repeat it, e.g.
-  // "Viejo San Juan, San Juan" becomes "Viejo San Juan".
-  displayParts = displayParts.filter((part, index, all) => {
-    const previous = all[index - 1];
-    if (!previous) return true;
-    const normalizedPart = part.toLocaleLowerCase();
-    const normalizedPrevious = previous.toLocaleLowerCase();
-    return normalizedPrevious !== normalizedPart && !normalizedPrevious.endsWith(` ${normalizedPart}`);
-  });
-
-  const slice = fromEnd ? displayParts.slice(-maxParts) : displayParts.slice(0, maxParts);
-  return slice.join(", ") || null;
+/** Provider-formatted addresses are opaque: preserve ordering, script and postal codes. */
+export function formatAddress(address: string | null | undefined): string | null {
+  return address?.trim() || null;
 }
 
 export function getTripTimestamp(dateValue: string): number {

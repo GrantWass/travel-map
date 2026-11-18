@@ -7,11 +7,12 @@ import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, BedDouble, CalendarDays, CalendarRange, Clock3, MapPin, Notebook, Plane, X } from "lucide-react";
 
-import type { FlightLeg, PlanItinerary, PlanItineraryItem, SharedPlan } from "@/lib/api-client";
+import type { PlanItinerary, PlanItineraryItem, SharedPlan } from "@/lib/api-client";
+import { JOURNEY_ICONS } from "@/components/journey-form";
+import { journeyDirectionsUrl, journeyModeMeta, journeySummary, journeyTitle, sortJourneys } from "@/lib/journeys";
 import WebsiteChip from "@/components/website-chip";
 import CostBadge from "@/components/cost-badge";
 import { formatAddress, formatFlightPrice } from "@/lib/utils";
-import { parseFlightLink } from "@/lib/flight-link";
 import { useDialogAccessibility } from "@/hooks/use-dialog-accessibility";
 
 // Leaflet touches window at import time, so only load the map client-side.
@@ -102,20 +103,6 @@ function CategoryHeading({
     );
 }
 
-function FlightDirection({ label, date, legs, fallback }: { label: string; date?: string | null; legs?: FlightLeg[] | null; fallback?: string | null }) {
-    const safeLegs = legs ?? [];
-    const summary = safeLegs.length > 0
-        ? safeLegs.map((leg) => [leg.flight_number, `${leg.origin_code}→${leg.destination_code}`].filter(Boolean).join(" ")).join(" · ")
-        : fallback;
-    if (!date && !summary) return null;
-    return (
-        <div className="rounded-lg bg-sky-50/80 px-2.5 py-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-sky-700">{label}{date ? ` · ${date}` : ""}</p>
-            {summary && <p className="mt-0.5 text-xs text-foreground">{summary}</p>}
-        </div>
-    );
-}
-
 function parseCalendarDate(value: string) {
     const [year, month, day] = value.split("-").map(Number);
     return new Date(year, month - 1, day);
@@ -149,7 +136,7 @@ function itineraryTimeLabel(item: PlanItineraryItem) {
 }
 
 function SharedItineraryItem({ item }: { item: PlanItineraryItem }) {
-    const isFlight = item.source_type === "flight";
+    const isFlight = item.source_type === "journey";
     const isStay = item.schedule_type === "night";
     const accentClass = isFlight
         ? "border-sky-200 bg-sky-50 text-sky-700"
@@ -172,7 +159,7 @@ function SharedItineraryItem({ item }: { item: PlanItineraryItem }) {
                     <div className="min-w-0">
                         <p className="text-sm font-semibold leading-snug text-foreground">{item.title || "Untitled itinerary item"}</p>
                         <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider">
-                            {isFlight ? "Flight" : isStay ? "Stay" : item.source_type ? "Activity" : "Plan"}
+                            {isFlight ? "Travel" : isStay ? "Stay" : item.source_type ? "Activity" : "Plan"}
                         </p>
                     </div>
                 </div>
@@ -320,35 +307,31 @@ export default function SharedPlanView({ plan }: { plan: SharedPlan }) {
                                     {group.itinerary && <SharedItinerary collectionName={group.name} itinerary={group.itinerary} />}
                                 </div>
 
-                                {(group.flights ?? []).length > 0 && (
+                                {(group.journeys ?? []).length > 0 && (
                                     <div className="flex flex-col gap-3">
-                                        <CategoryHeading icon={<Plane className="h-3.5 w-3.5" />} label="Flights" className="text-sky-600" />
-                                        {(group.flights ?? []).map((flight, index) => {
-                                            const parsedLink = flight.link_url ? parseFlightLink(flight.link_url) : {};
-                                            const route = flight.origin_code && flight.destination_code
-                                                ? `${flight.origin_code} → ${flight.destination_code}`
-                                                : flight.airline || "Flight";
-                                            const details = [
-                                                flight.airline && route !== flight.airline ? flight.airline : null,
-                                                flight.departure_time,
-                                            ].filter(Boolean);
-                                            const outboundLegs = flight.outbound_legs?.length ? flight.outbound_legs : parsedLink.outbound_legs;
-                                            const returnLegs = flight.return_legs?.length ? flight.return_legs : parsedLink.return_legs;
-                                            const displayNotes = flight.notes && flight.notes !== parsedLink.notes ? flight.notes : null;
+                                        <CategoryHeading icon={<Plane className="h-3.5 w-3.5" />} label="Travel" className="text-sky-600" />
+                                        {sortJourneys(group.journeys ?? []).map((journey) => {
+                                            const meta = journeyModeMeta(journey.mode);
+                                            const Icon = JOURNEY_ICONS[journey.mode];
+                                            const summary = journeySummary(journey);
+                                            const directions = journeyDirectionsUrl(journey);
+                                            const legs = [...(journey.outbound_legs ?? []), ...(journey.return_legs ?? [])]
+                                                .map((leg) => [leg.flight_number, `${leg.origin_code}→${leg.destination_code}`].filter(Boolean).join(" "))
+                                                .join(" · ");
                                             return (
-                                                <article key={`f-${index}`} className="flex items-center gap-3 rounded-xl border border-border bg-secondary/50 p-3 transition-all duration-200 hover:-translate-y-px hover:shadow-md">
-                                                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-100 to-sky-50 text-sky-600"><Plane className="h-5 w-5" /></div>
+                                                <article key={journey.journey_id} className="flex items-center gap-3 rounded-xl border border-border bg-secondary/50 p-3">
+                                                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${meta.color}1a`, color: meta.color }}><Icon className="h-5 w-5" /></div>
                                                     <div className="min-w-0 flex-1">
-                                                        <p className="text-sm font-medium text-foreground">{route}</p>
-                                                        {details.length > 0 && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{details.join(" · ")}</p>}
-                                                        <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                                                            <FlightDirection label="Departure" date={flight.outbound_date || flight.departure_date || parsedLink.departure_date} legs={outboundLegs} fallback={flight.flight_number} />
-                                                            <FlightDirection label="Return" date={flight.return_date || parsedLink.return_date} legs={returnLegs} fallback={parsedLink.return_flight_numbers} />
+                                                        <p className="text-sm font-medium text-foreground">{journeyTitle(journey)}</p>
+                                                        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{[meta.label, summary].filter(Boolean).join(" · ")}</p>
+                                                        {legs && <p className="mt-1 text-xs text-foreground">{legs}</p>}
+                                                        {journey.notes && <p className="mt-2 whitespace-pre-line border-l-2 border-border/70 pl-2 text-[10px] italic leading-relaxed text-muted-foreground/80">{journey.notes}</p>}
+                                                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                                                            {journey.link_url && <WebsiteChip url={journey.link_url} />}
+                                                            {directions && <a href={directions} target="_blank" rel="noreferrer" className="text-xs font-medium hover:underline" style={{ color: meta.color }}>Directions</a>}
                                                         </div>
-                                                        {displayNotes && <p className="mt-2 whitespace-pre-line border-l-2 border-border/70 pl-2 text-[10px] italic leading-relaxed text-muted-foreground/80">{displayNotes}</p>}
-                                                        {flight.link_url && <span className="mt-1"><WebsiteChip url={flight.link_url} /></span>}
                                                     </div>
-                                                    {flight.price && <span className="flex-shrink-0 rounded-full bg-stone-900/5 px-2 py-0.5 text-xs font-medium text-muted-foreground">{formatFlightPrice(flight.price)}</span>}
+                                                    {journey.price && <span className="flex-shrink-0 rounded-full bg-stone-900/5 px-2 py-0.5 text-xs font-medium text-muted-foreground">{formatFlightPrice(journey.price)}</span>}
                                                 </article>
                                             );
                                         })}
@@ -357,7 +340,7 @@ export default function SharedPlanView({ plan }: { plan: SharedPlan }) {
 
                                 {group.lodgings.length > 0 && (
                                     <div className="flex flex-col gap-3">
-                                        <CategoryHeading icon={<BedDouble className="h-3.5 w-3.5" />} label="Places" className="text-emerald-600" />
+                                        <CategoryHeading icon={<BedDouble className="h-3.5 w-3.5" />} label="Stays" className="text-emerald-600" />
                                         {group.lodgings.map((item, li) => (
                                             <StopArticle key={`l-${gi}-${li}`} id={`shared-stop-${gi}-lodging-${li}`} title={item.title || ""} address={item.address} addressIcon={<BedDouble className="mt-0.5 h-3 w-3 flex-shrink-0 text-muted-foreground" />} description={item.description} linkUrl={item.link_url} cost={item.cost} thumbnail={item.thumbnail_url} kind="lodging" />
                                         ))}

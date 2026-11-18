@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import L from "leaflet";
+import { unwrapPoints } from "@/lib/map-geography";
 import "leaflet/dist/leaflet.css";
 
 import type { SharedPlan } from "@/lib/api-client";
@@ -93,8 +94,9 @@ export default function SharedPlanMap({ plan }: { plan: SharedPlan }) {
 
         const points = pointsRef.current ?? [];
         const bounds: [number, number][] = [];
-        for (const point of points) {
-            const marker = L.marker([point.latitude, point.longitude], {
+        const positions = unwrapPoints(points.map((point) => [point.latitude, point.longitude]));
+        for (const [index, point] of points.entries()) {
+            const marker = L.marker(positions[index], {
                 icon:
                     point.kind === "activity"
                         ? createActivityIcon(
@@ -137,7 +139,7 @@ export default function SharedPlanMap({ plan }: { plan: SharedPlan }) {
                 }
             });
 
-            bounds.push([point.latitude, point.longitude]);
+            bounds.push(positions[index]);
         }
 
         if (bounds.length > 0) {

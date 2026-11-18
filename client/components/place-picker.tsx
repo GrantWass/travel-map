@@ -38,6 +38,7 @@ export default function PlacePicker({
     cityContext = null,
     allowMapPin = false,
 }: PlacePickerProps) {
+    const editingSelectionRef = useRef(false);
     const [query, setQuery] = useState(value?.label || "");
     const [results, setResults] = useState<PlaceSuggestion[]>([]);
     const [isOpen, setIsOpen] = useState(false);
@@ -100,6 +101,10 @@ export default function PlacePicker({
     }
 
     useEffect(() => {
+        if (editingSelectionRef.current) {
+            editingSelectionRef.current = false;
+            return;
+        }
         setQuery(value?.label || "");
     }, [value?.label]);
 
@@ -180,6 +185,7 @@ export default function PlacePicker({
                         onChange={(event) => {
                             setQuery(event.target.value);
                             if (value) {
+                                editingSelectionRef.current = true;
                                 onChange(null);
                             }
                         }}

@@ -19,7 +19,6 @@ export async function GET(request: Request) {
 
     const query = new URLSearchParams({
         name,
-        country: "United States",
     });
 
     for (const endpoint of ENDPOINTS) {

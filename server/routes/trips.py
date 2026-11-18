@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+import math
 
 from flask import Blueprint, jsonify, request
 from werkzeug.exceptions import Unauthorized
@@ -49,14 +50,15 @@ def _parse_optional_bounding_box(args: dict[str, Any]) -> tuple[float, float, fl
     except (TypeError, ValueError):
         raise TripValidationError("bounding box coordinates must be valid numbers")
 
-    if min_lat < -90 or max_lat > 90:
+    if not all(math.isfinite(value) for value in (min_lat, max_lat, min_lng, max_lng)):
+        raise TripValidationError("bounding box coordinates must be finite")
+    if not (-90 <= min_lat <= 90 and -90 <= max_lat <= 90):
         raise TripValidationError("latitude bounds must be within [-90, 90]")
-    if min_lng < -180 or max_lng > 180:
+    if not (-180 <= min_lng <= 180 and -180 <= max_lng <= 180):
         raise TripValidationError("longitude bounds must be within [-180, 180]")
     if min_lat > max_lat:
         raise TripValidationError("min_lat must be less than or equal to max_lat")
-    if min_lng > max_lng:
-        raise TripValidationError("min_lng must be less than or equal to max_lng")
+    # West > east represents a viewport crossing the International Date Line.
 
     return (min_lat, max_lat, min_lng, max_lng)
 

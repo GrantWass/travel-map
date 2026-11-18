@@ -484,13 +484,20 @@ export interface CustomPlanItem {
   thumbnail_url?: string | null;
 }
 
+export interface PlanCollectionDetail {
+  name: string;
+  start_date: string | null;
+  end_date: string | null;
+}
+
 interface SavedPlans {
   saved_activity_ids: number[];
   saved_lodging_ids: number[];
   saved_items: SavedPlanItem[];
   custom_items?: CustomPlanItem[];
-  flights?: PlanFlight[];
+  journeys?: PlanJourney[];
   collections: string[];
+  collection_details?: PlanCollectionDetail[];
 }
 
 export async function getSavedPlans(): Promise<SavedPlans> {
@@ -643,77 +650,88 @@ export interface FlightLeg {
   arrival_time?: string | null;
 }
 
-export interface PlanFlight {
-  flight_id: number;
-  airline: string | null;
-  flight_number: string | null;
+export type JourneyMode = "flight" | "drive" | "ferry" | "bus" | "train";
+
+/** Any way of getting between two places in a plan. Mode decides which fields matter. */
+export interface PlanJourney {
+  journey_id: number;
+  collection_name: string | null;
+  mode: JourneyMode;
+  origin_label: string | null;
   origin_code: string | null;
+  origin_address: string | null;
+  origin_latitude: number | null;
+  origin_longitude: number | null;
+  destination_label: string | null;
   destination_code: string | null;
-  departure_date: string | null;
-  outbound_date: string | null;
+  destination_address: string | null;
+  destination_latitude: number | null;
+  destination_longitude: number | null;
+  /** Airline, ferry line, bus or rail company. */
+  operator: string | null;
+  /** Flight number, route, train number. */
+  service_number: string | null;
+  depart_date: string | null;
+  depart_time: string | null;
   return_date: string | null;
   outbound_legs: FlightLeg[];
   return_legs: FlightLeg[];
-  departure_time: string | null;
+  /** Who is on this journey. Empty means everyone in the plan. */
+  travelers: string[];
   price: string | null;
   price_minor: number | null;
   currency: string | null;
-  collection_name: string | null;
-  link_url?: string | null;
-  notes?: string | null;
+  link_url: string | null;
+  notes: string | null;
+  distance_meters: number | null;
+  duration_seconds: number | null;
 }
 
-export interface PlanFlightPayload {
-  airline?: string;
-  flight_number?: string;
-  origin_code?: string;
-  destination_code?: string;
-  departure_date?: string;
-  outbound_date?: string;
-  return_date?: string;
-  outbound_legs?: FlightLeg[];
-  return_legs?: FlightLeg[];
-  departure_time?: string;
-  price?: string;
-  price_minor?: number;
-  currency?: string;
-  link_url?: string;
-  notes?: string;
+export type PlanJourneyPayload = Partial<Omit<PlanJourney, "journey_id">>;
+
+export async function addPlanJourney(payload: PlanJourneyPayload): Promise<SavedPlans> {
+  return requestJson<SavedPlans>("/users/me/plans/journeys", { method: "POST", body: JSON.stringify(payload) });
 }
 
-export async function addPlanFlight(
-  payload: PlanFlightPayload & { collection_name?: string | null },
-): Promise<SavedPlans> {
-  return requestJson<SavedPlans>("/users/me/plans/flights", {
+/** Edits a journey; pass only `collection_name` to move it to another plan. */
+export async function updatePlanJourney(journeyId: number, payload: PlanJourneyPayload): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(`/users/me/plans/journeys/${journeyId}`, { method: "PUT", body: JSON.stringify(payload) });
+}
+
+export async function deletePlanJourney(journeyId: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(`/users/me/plans/journeys/${journeyId}`, { method: "DELETE" });
+}
+
+// ── Route estimates ──────────────────────────────────────────────────────────
+
+export async function estimatePlanDrive(
+  origin: { origin_latitude: number; origin_longitude: number },
+  destination: { destination_latitude: number; destination_longitude: number },
+): Promise<{ distance_meters: number | null; duration_seconds: number | null }> {
+  const authToken = await resolveAuthToken();
+  const response = await fetch("/api/routes", {
     method: "POST",
-    body: JSON.stringify(payload),
+    headers: {
+      "Content-Type": "application/json",
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    },
+    body: JSON.stringify({
+      origin: { latitude: origin.origin_latitude, longitude: origin.origin_longitude },
+      destination: { latitude: destination.destination_latitude, longitude: destination.destination_longitude },
+    }),
   });
-}
-
-export async function updatePlanFlight(
-  flightId: number,
-  payload: Partial<PlanFlightPayload>,
-): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/flights/${flightId}`, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function deletePlanFlight(flightId: number): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/flights/${flightId}`, {
-    method: "DELETE",
-  });
-}
-
-export async function movePlanFlightToCollection(
-  flightId: number,
-  collectionName: string | null,
-): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/flights/${flightId}/collection`, {
-    method: "PATCH",
-    body: JSON.stringify({ collection_name: collectionName }),
-  });
+  const payload = await response.json() as {
+    distance_meters?: number | null;
+    duration_seconds?: number | null;
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new ApiError(payload.error ?? "Could not calculate this drive.", response.status);
+  }
+  return {
+    distance_meters: payload.distance_meters ?? null,
+    duration_seconds: payload.duration_seconds ?? null,
+  };
 }
 
 // ── Trip itineraries ─────────────────────────────────────────────────────────
@@ -754,7 +772,7 @@ export async function saveTripItinerary(
   return data.items;
 }
 
-export type PlanItinerarySourceType = "activity" | "lodging" | "custom" | "flight";
+export type PlanItinerarySourceType = "activity" | "lodging" | "custom" | "journey";
 
 export interface PlanItineraryItem {
   plan_itinerary_item_id: number;
@@ -809,29 +827,11 @@ export interface SharedPlanStop {
   longitude?: number | null;
 }
 
-export interface SharedPlanFlight {
-  airline: string | null;
-  flight_number: string | null;
-  origin_code: string | null;
-  destination_code: string | null;
-  departure_date: string | null;
-  outbound_date: string | null;
-  return_date: string | null;
-  outbound_legs: FlightLeg[];
-  return_legs: FlightLeg[];
-  departure_time: string | null;
-  price: string | null;
-  price_minor: number | null;
-  currency: string | null;
-  link_url?: string | null;
-  notes?: string | null;
-}
-
 export interface SharedPlanGroup {
   name: string;
   activities: SharedPlanStop[];
   lodgings: SharedPlanStop[];
-  flights?: SharedPlanFlight[];
+  journeys?: PlanJourney[];
   itinerary?: PlanItinerary;
 }
 
@@ -845,6 +845,29 @@ export async function createPlanShare(collectionName: string | null): Promise<{ 
   return requestJson<{ share_token: string }>("/users/me/plans/share", {
     method: "POST",
     body: JSON.stringify({ collection_name: collectionName }),
+  });
+}
+
+export async function getPlanShare(collectionName: string | null): Promise<{ share_token: string | null }> {
+  const query = collectionName === null ? "" : `?collection_name=${encodeURIComponent(collectionName)}`;
+  return requestJson<{ share_token: string | null }>(`/users/me/plans/share${query}`, { method: "GET" });
+}
+
+export async function revokePlanShare(collectionName: string | null): Promise<{ revoked: number }> {
+  return requestJson<{ revoked: number }>("/users/me/plans/share", {
+    method: "DELETE",
+    body: JSON.stringify({ collection_name: collectionName }),
+  });
+}
+
+export async function updatePlanCollectionDates(
+  collectionName: string,
+  startDate: string | null,
+  endDate: string | null,
+): Promise<SavedPlans> {
+  return requestJson<SavedPlans>("/users/me/plans/collection-dates", {
+    method: "PATCH",
+    body: JSON.stringify({ collection_name: collectionName, start_date: startDate, end_date: endDate }),
   });
 }
 

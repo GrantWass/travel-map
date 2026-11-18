@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from datetime import date
 from typing import Any
 
-import psycopg2
-from psycopg2.extras import Json
 from db import get_cursor
+from services.plan_journeys_service import ensure_journeys_schema, list_journeys
 
 
 class PlanNotFoundError(LookupError):
@@ -30,6 +30,7 @@ def _parse_item_type(value: Any) -> str:
 
 
 def _build_plans_response(user_id: int) -> dict[str, Any]:
+    ensure_journeys_schema()
     with get_cursor() as cur:
         cur.execute(
             """
@@ -54,24 +55,8 @@ def _build_plans_response(user_id: int) -> dict[str, Any]:
         )
         custom_rows = cur.fetchall()
 
-        try:
-            cur.execute(
-                """
-                SELECT flight_id, airline, flight_number, origin_code, destination_code,
-                       departure_date, outbound_date, return_date, outbound_legs, return_legs,
-                       departure_time, price, price_minor, currency, collection_name, link_url, notes
-                FROM plan_flights
-                WHERE owner_user_id = %s
-                ORDER BY created_at DESC, flight_id DESC
-                """,
-                (user_id,),
-            )
-            flight_rows = cur.fetchall()
-        except psycopg2.errors.UndefinedTable:
-            # Migration not applied yet — treat flights as empty rather than
-            # failing every plans operation.
-            cur.connection.rollback()
-            flight_rows = []
+        journeys = list_journeys(cur, user_id)
+        collection_details = _collection_details(cur, user_id)
 
     real_rows = [r for r in rows if r["item_type"] != "collection_anchor"]
     anchor_rows = [r for r in rows if r["item_type"] == "collection_anchor"]
@@ -109,45 +94,47 @@ def _build_plans_response(user_id: int) -> dict[str, Any]:
     collection_names_from_items = {r["collection_name"] for r in real_rows if r["collection_name"]}
     collection_names_from_anchors = {r["collection_name"] for r in anchor_rows if r["collection_name"]}
     collection_names_from_custom = {r["collection_name"] for r in custom_rows if r["collection_name"]}
-    collection_names_from_flights = {r["collection_name"] for r in flight_rows if r["collection_name"]}
+    collection_names_from_journeys = {j["collection_name"] for j in journeys if j["collection_name"]}
     collections = sorted(
         collection_names_from_items
         | collection_names_from_anchors
         | collection_names_from_custom
-        | collection_names_from_flights
+        | collection_names_from_journeys
     )
-
-    flights = [
-        {
-            "flight_id": int(r["flight_id"]),
-            "airline": r.get("airline"),
-            "flight_number": r.get("flight_number"),
-            "origin_code": r.get("origin_code"),
-            "destination_code": r.get("destination_code"),
-            "departure_date": r.get("departure_date"),
-            "outbound_date": r.get("outbound_date") or r.get("departure_date"),
-            "return_date": r.get("return_date"),
-            "outbound_legs": r.get("outbound_legs") or [],
-            "return_legs": r.get("return_legs") or [],
-            "departure_time": r.get("departure_time"),
-            "price": r.get("price"),
-            "price_minor": r.get("price_minor"),
-            "currency": r.get("currency"),
-            "collection_name": r.get("collection_name"),
-            "link_url": r.get("link_url"),
-            "notes": r.get("notes"),
-        }
-        for r in flight_rows
-    ]
 
     return {
         "saved_activity_ids": saved_activity_ids,
         "saved_lodging_ids": saved_lodging_ids,
         "saved_items": saved_items,
         "custom_items": custom_items,
-        "flights": flights,
+        "journeys": journeys,
         "collections": collections,
+        "collection_details": collection_details,
     }
+
+
+def _collection_details(cur, user_id: int) -> list[dict[str, Any]]:
+    """Plan rows with dates, for the plans that have one."""
+    cur.execute("SELECT to_regclass('plan_collections') AS table_name")
+    if not cur.fetchone().get("table_name"):
+        return []
+    cur.execute(
+        """
+        SELECT name, start_date::text AS start_date, end_date::text AS end_date
+        FROM plan_collections
+        WHERE owner_user_id = %s
+        ORDER BY name
+        """,
+        (user_id,),
+    )
+    return [
+        {
+            "name": row["name"],
+            "start_date": row["start_date"],
+            "end_date": row["end_date"],
+        }
+        for row in cur.fetchall()
+    ]
 
 
 def get_user_plans(user_id: int) -> dict[str, Any]:
@@ -240,12 +227,65 @@ def create_collection(user_id: int, name: str) -> dict[str, Any]:
             """,
             (user_id, anchor_id, name),
         )
+        cur.execute("SELECT to_regclass('plan_collections') AS table_name")
+        if cur.fetchone().get("table_name"):
+            cur.execute(
+                """
+                INSERT INTO plan_collections (owner_user_id, name)
+                VALUES (%s, %s)
+                ON CONFLICT (owner_user_id, name) DO NOTHING
+                """,
+                (user_id, name),
+            )
+
+    return _build_plans_response(user_id)
+
+
+def update_collection_dates(
+    user_id: int, name: str, start_date: str | None, end_date: str | None
+) -> dict[str, Any]:
+    """Set (or clear) the travel window for one plan."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Plan name cannot be empty.")
+
+    def parse_date(value: str | None, label: str) -> str | None:
+        text = (value or "").strip()
+        if not text:
+            return None
+        try:
+            parsed = date.fromisoformat(text)
+        except ValueError as error:
+            raise ValueError(f"{label} must be a YYYY-MM-DD date") from error
+        return parsed.isoformat()
+
+    start = parse_date(start_date, "start_date")
+    end = parse_date(end_date, "end_date")
+    if start and end and end < start:
+        raise ValueError("end_date cannot be before start_date")
+
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT to_regclass('plan_collections') AS table_name")
+        if not cur.fetchone().get("table_name"):
+            raise RuntimeError("plan_collections table is missing; run 2026_11_plan_collections.sql")
+        cur.execute(
+            """
+            INSERT INTO plan_collections (owner_user_id, name, start_date, end_date)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (owner_user_id, name)
+            DO UPDATE SET start_date = EXCLUDED.start_date,
+                          end_date = EXCLUDED.end_date,
+                          updated_at = NOW()
+            """,
+            (user_id, name, start, end),
+        )
 
     return _build_plans_response(user_id)
 
 
 def delete_collection(user_id: int, name: str) -> dict[str, Any]:
     """Deletes a collection. Items become uncollected (collection_name = NULL)."""
+    ensure_journeys_schema()
     with get_cursor(commit=True) as cur:
         cur.execute(
             """
@@ -262,6 +302,12 @@ def delete_collection(user_id: int, name: str) -> dict[str, Any]:
             """,
             (user_id, name),
         )
+        cur.execute("SELECT to_regclass('plan_collections') AS table_name")
+        if cur.fetchone().get("table_name"):
+            cur.execute(
+                "DELETE FROM plan_collections WHERE owner_user_id = %s AND name = %s",
+                (user_id, name),
+            )
         cur.execute(
             """
             UPDATE plan_custom_items
@@ -271,11 +317,7 @@ def delete_collection(user_id: int, name: str) -> dict[str, Any]:
             (user_id, name),
         )
         cur.execute(
-            """
-            UPDATE plan_flights
-            SET collection_name = NULL
-            WHERE owner_user_id = %s AND collection_name = %s
-            """,
+            "UPDATE plan_journeys SET collection_name = NULL WHERE owner_user_id = %s AND collection_name = %s",
             (user_id, name),
         )
         cur.execute("SELECT to_regclass('plan_itinerary_items') AS table_name")
@@ -426,141 +468,25 @@ def move_custom_item_to_collection(
     return _build_plans_response(user_id)
 
 
-# ── Flights ──────────────────────────────────────────────────────────────────
-
-_FLIGHT_FIELDS = (
-    "airline",
-    "flight_number",
-    "origin_code",
-    "destination_code",
-    "departure_date",
-    "outbound_date",
-    "return_date",
-    "departure_time",
-    "price",
-    "currency",
-)
-_FLIGHT_JSON_FIELDS = ("outbound_legs", "return_legs")
-
-
-def add_flight(
-    user_id: int,
-    *,
-    collection_name: str | None = None,
-    link_url: str | None = None,
-    notes: str | None = None,
-    **fields: Any,
-) -> dict[str, Any]:
-    values = {key: (str(fields[key]).strip() or None) if fields.get(key) else None for key in _FLIGHT_FIELDS}
-    legs = {key: fields.get(key) if isinstance(fields.get(key), list) else [] for key in _FLIGHT_JSON_FIELDS}
-    price_minor = fields.get("price_minor") if isinstance(fields.get("price_minor"), int) else None
-    if link_url and not str(link_url).lower().startswith(("http://", "https://")):
-        raise ValueError("link must start with http:// or https://")
-
-    if not any(values.values()) and not notes:
-        raise ValueError("add at least one flight detail")
-
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            INSERT INTO plan_flights
-                (owner_user_id, collection_name, airline, flight_number, origin_code,
-                 destination_code, departure_date, outbound_date, return_date, outbound_legs,
-                 return_legs, departure_time, price, price_minor, currency, link_url, notes)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING flight_id
-            """,
-            (
-                user_id,
-                collection_name,
-                values["airline"],
-                values["flight_number"],
-                values["origin_code"],
-                values["destination_code"],
-                values["departure_date"],
-                values["outbound_date"] or values["departure_date"],
-                values["return_date"],
-                Json(legs["outbound_legs"]),
-                Json(legs["return_legs"]),
-                values["departure_time"],
-                values["price"],
-                price_minor,
-                values["currency"],
-                link_url,
-                notes,
-            ),
-        )
-        row = cur.fetchone()
-
-    if not row:
-        raise ValueError("failed to create flight")
-
-    response = _build_plans_response(user_id)
-    response["created_flight_id"] = int(row["flight_id"])
-    return response
-
-
-def update_flight(user_id: int, flight_id: int, fields: dict[str, Any]) -> dict[str, Any]:
-    allowed = set(_FLIGHT_FIELDS) | set(_FLIGHT_JSON_FIELDS) | {"price_minor", "notes", "link_url"}
-    updates = {key: value for key, value in fields.items() if key in allowed}
-    if not updates:
-        return _build_plans_response(user_id)
-
-    set_clause = ", ".join(f"{key} = %s" for key in updates)
-    params = [Json(value) if key in _FLIGHT_JSON_FIELDS else value for key, value in updates.items()] + [user_id, flight_id]
-
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            f"""
-            UPDATE plan_flights
-            SET {set_clause}
-            WHERE owner_user_id = %s AND flight_id = %s
-            """,
-            params,
-        )
-        if cur.rowcount < 1:
-            raise PlanNotFoundError("flight not found")
-
-    return _build_plans_response(user_id)
-
-
-def delete_flight(user_id: int, flight_id: int) -> dict[str, Any]:
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            "DELETE FROM plan_flights WHERE owner_user_id = %s AND flight_id = %s",
-            (user_id, flight_id),
-        )
-        if cur.rowcount < 1:
-            raise PlanNotFoundError("flight not found")
-
-    return _build_plans_response(user_id)
-
-
-def move_flight_to_collection(
-    user_id: int, flight_id: int, collection_name: str | None
-) -> dict[str, Any]:
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            UPDATE plan_flights
-            SET collection_name = %s
-            WHERE owner_user_id = %s AND flight_id = %s
-            """,
-            (collection_name, user_id, flight_id),
-        )
-        if cur.rowcount < 1:
-            raise PlanNotFoundError("flight not found")
-
-    return _build_plans_response(user_id)
-
-
 # ── Share links ──────────────────────────────────────────────────────────────
 
 def create_plan_share(user_id: int, collection_name: str | None) -> dict[str, Any]:
-    """Create a read-only share link for one collection or all plans."""
-    token = secrets.token_urlsafe(16)
-
+    """Return the share link for one collection (or all plans), creating it once."""
     with get_cursor(commit=True) as cur:
+        cur.execute(
+            """
+            SELECT share_token FROM plan_shares
+            WHERE owner_user_id = %s AND collection_name IS NOT DISTINCT FROM %s
+            ORDER BY created_at
+            LIMIT 1
+            """,
+            (user_id, collection_name),
+        )
+        existing = cur.fetchone()
+        if existing:
+            return {"share_token": existing["share_token"]}
+
+        token = secrets.token_urlsafe(16)
         cur.execute(
             """
             INSERT INTO plan_shares (share_token, owner_user_id, collection_name)
@@ -572,8 +498,42 @@ def create_plan_share(user_id: int, collection_name: str | None) -> dict[str, An
     return {"share_token": token}
 
 
+def find_plan_share(user_id: int, collection_name: str | None) -> dict[str, Any]:
+    """Current share link for a scope, so the UI can offer to revoke it."""
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            SELECT share_token FROM plan_shares
+            WHERE owner_user_id = %s AND collection_name IS NOT DISTINCT FROM %s
+            ORDER BY created_at
+            LIMIT 1
+            """,
+            (user_id, collection_name),
+        )
+        existing = cur.fetchone()
+
+    return {"share_token": existing["share_token"] if existing else None}
+
+
+def revoke_plan_share(user_id: int, collection_name: str | None) -> dict[str, Any]:
+    """Stop sharing a scope. Every past link for it stops working."""
+    with get_cursor(commit=True) as cur:
+        cur.execute(
+            """
+            DELETE FROM plan_shares
+            WHERE owner_user_id = %s AND collection_name IS NOT DISTINCT FROM %s
+            """,
+            (user_id, collection_name),
+        )
+        revoked = cur.rowcount
+
+    return {"revoked": revoked}
+
+
+
 def get_shared_plan(token: str) -> dict[str, Any] | None:
     """Public read-only payload for a share link. No auth required."""
+    ensure_journeys_schema()
     with get_cursor() as cur:
         cur.execute(
             "SELECT owner_user_id, collection_name FROM plan_shares WHERE share_token = %s",
@@ -645,24 +605,7 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
         if scope_collection is not None:
             custom_items = [r for r in custom_items if r["collection_name"] == scope_collection]
 
-        try:
-            cur.execute(
-                """
-                SELECT flight_id, airline, flight_number, origin_code, destination_code,
-                       departure_date, outbound_date, return_date, outbound_legs, return_legs,
-                       departure_time, price, price_minor, currency, collection_name, link_url, notes
-                FROM plan_flights
-                WHERE owner_user_id = %s
-                ORDER BY created_at DESC, flight_id DESC
-                """,
-                (owner_user_id,),
-            )
-            flight_rows = cur.fetchall()
-        except psycopg2.errors.UndefinedTable:
-            cur.connection.rollback()
-            flight_rows = []
-        if scope_collection is not None:
-            flight_rows = [r for r in flight_rows if r["collection_name"] == scope_collection]
+        journeys = list_journeys(cur, owner_user_id, scope_collection, scoped=scope_collection is not None)
 
         itinerary_rows = []
         itinerary_settings = []
@@ -717,7 +660,7 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
             "activities": [],
             "lodgings": [],
             "custom_items": [],
-            "flights": [],
+            "journeys": [],
         })
 
     for row in saved_rows:
@@ -763,25 +706,8 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
         else:
             collection["activities"].append(stop)
 
-    for row in flight_rows:
-        collection = _group(_group_name(row["collection_name"]))
-        collection["flights"].append({
-            "airline": row.get("airline"),
-            "flight_number": row.get("flight_number"),
-            "origin_code": row.get("origin_code"),
-            "destination_code": row.get("destination_code"),
-            "departure_date": row.get("departure_date"),
-            "outbound_date": row.get("outbound_date") or row.get("departure_date"),
-            "return_date": row.get("return_date"),
-            "outbound_legs": row.get("outbound_legs") or [],
-            "return_legs": row.get("return_legs") or [],
-            "departure_time": row.get("departure_time"),
-            "price": row.get("price"),
-            "price_minor": row.get("price_minor"),
-            "currency": row.get("currency"),
-            "link_url": row.get("link_url"),
-            "notes": row.get("notes"),
-        })
+    for journey in journeys:
+        _group(_group_name(journey["collection_name"]))["journeys"].append(journey)
 
     for row in itinerary_settings:
         collection = _group(_group_name(row["collection_name"]))

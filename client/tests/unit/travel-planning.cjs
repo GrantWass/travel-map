@@ -1,0 +1,96 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- CommonJS loader compiles the actual TypeScript modules for node:test. */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const ts = require('typescript');
+
+const libDir = path.join(__dirname, '../../lib');
+const resolveFilename = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  if (request.startsWith('@/lib/')) {
+    return resolveFilename.call(this, path.join(libDir, `${request.slice('@/lib/'.length)}.ts`), ...rest);
+  }
+  return resolveFilename.call(this, request, ...rest);
+};
+require.extensions['.ts'] = (mod, filename) => mod._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+}).outputText, filename);
+
+const { linkSiteName, parseBookingLink, describeParsedLink } = require('../../lib/booking-link.ts');
+const { placeDatedTravel, layoutLanes, findConflicts } = require('../../lib/itinerary-layout.ts');
+
+test('links are labelled by site', () => {
+  assert.equal(linkSiteName('https://www.google.com/travel/flights?q=x'), 'Google Flights');
+  assert.equal(linkSiteName('amtrak.com/tickets'), 'Amtrak');
+  assert.equal(linkSiteName('https://www.airbnb.com/rooms/1'), 'Airbnb');
+  assert.equal(linkSiteName('https://tickets.example.org/x'), 'tickets.example.org');
+  assert.equal(linkSiteName('not a url ::'), 'Website');
+});
+
+test('booking links pick the mode and read common query params', () => {
+  const train = parseBookingLink('https://www.amtrak.com/tickets?from=NYP&to=WAS&departureDate=2026-09-12');
+  assert.equal(train.mode, 'train');
+  assert.equal(train.operator, 'Amtrak');
+  assert.equal(train.origin_code, 'NYP');
+  assert.equal(train.depart_date, '2026-09-12');
+  assert.match(describeParsedLink(train), /NYP → WAS · 2026-09-12/);
+
+  const bus = parseBookingLink('https://global.flixbus.com/search?departureCity=Berlin&arrivalCity=Prague&rideDate=20260914');
+  assert.equal(bus.mode, 'bus');
+  assert.equal(bus.depart_date, '2026-09-14');
+
+  const flight = parseBookingLink('https://www.google.com/travel/flights?q=Flights%20from%20SFO%20to%20NRT%20on%202026-09-12');
+  assert.equal(flight.mode, 'flight');
+  assert.equal(flight.origin_code, 'SFO');
+  assert.equal(flight.depart_date, '2026-09-12');
+
+  assert.equal(parseBookingLink('https://example.com/').mode, undefined);
+});
+
+const draft = (key, day, start, end, extra = {}) => ({ key, dayDate: day, endDayDate: day, startTime: start, endTime: end, scheduleType: 'time', sourceType: null, sourceId: null, title: key, ...extra });
+let n = 0;
+const make = (fields) => ({ key: `new-${++n}`, ...fields });
+
+test('dated travel is placed on its booked days, including the return', () => {
+  const source = { sourceType: 'journey', sourceId: 7, title: 'SFO → NRT', defaultDate: '2026-09-12', defaultTime: '11:05', returnDate: '2026-09-20', defaultDurationMinutes: 120 };
+  const { drafts, placed } = placeDatedTravel([], [source], make);
+  assert.equal(placed.length, 2);
+  assert.deepEqual(drafts.map((d) => [d.dayDate, d.startTime, d.endTime]), [['2026-09-12', '11:05', '13:05'], ['2026-09-20', '12:00', '14:00']]);
+
+  // Booking moved a day: the block follows it and keeps its length.
+  const moved = placeDatedTravel(drafts, [{ ...source, defaultDate: '2026-09-13' }], make);
+  assert.equal(moved.drafts.find((d) => d.startTime === '11:05').dayDate, '2026-09-13');
+  // Already in sync: nothing to do.
+  assert.equal(placeDatedTravel(drafts, [source], make).placed.length, 0);
+  // Undated travel is left for the user to place.
+  assert.equal(placeDatedTravel([], [{ ...source, defaultDate: undefined, returnDate: undefined }], make).drafts.length, 0);
+});
+
+test('overlapping blocks share the column side by side', () => {
+  const lanes = layoutLanes([
+    { key: 'a', startMinute: 540, endMinute: 660 },
+    { key: 'b', startMinute: 600, endMinute: 720 },
+    { key: 'c', startMinute: 690, endMinute: 750 },
+    { key: 'd', startMinute: 800, endMinute: 860 },
+  ]);
+  assert.deepEqual(lanes.get('a'), { lane: 0, lanes: 2 });
+  assert.deepEqual(lanes.get('b'), { lane: 1, lanes: 2 });
+  assert.deepEqual(lanes.get('c'), { lane: 0, lanes: 2 });
+  assert.deepEqual(lanes.get('d'), { lane: 0, lanes: 1 });
+});
+
+test('travellers from different cities do not conflict; shared people do', () => {
+  const people = { samFlight: ['Sam'], alexFlight: ['Alex'], dinner: [] };
+  const items = [
+    draft('samFlight', '2026-09-12', '09:00', '13:00'),
+    draft('alexFlight', '2026-09-12', '10:00', '14:00'),
+  ];
+  assert.equal(findConflicts(items, (d) => people[d.key]).length, 0);
+
+  const withDinner = [...items, draft('dinner', '2026-09-12', '12:30', '14:00')];
+  const conflicts = findConflicts(withDinner, (d) => people[d.key]);
+  assert.equal(conflicts.length, 2);
+  assert.deepEqual(conflicts.map((c) => c.people), [['Sam'], ['Alex']]);
+});

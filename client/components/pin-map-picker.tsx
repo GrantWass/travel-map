@@ -79,16 +79,15 @@ export default function PinMapPicker({
     const map = L.map(mapContainerRef.current, {
       center: mapCenter,
       zoom: initialZoom,
-      minZoom: 4,
-      maxBounds: L.latLngBounds([13, -180], [76, -60]),
-      maxBoundsViscosity: 1.0,
+      minZoom: 2,
+      worldCopyJump: true,
       zoomControl: false,
       attributionControl: false,
     });
 
     L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${process.env.NEXT_PUBLIC_CARTO_API_KEY ?? ""}`, {
       maxZoom: 19,
-      minZoom: 4,
+      minZoom: 2,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>',
     }).addTo(map);
 
@@ -98,7 +97,7 @@ export default function PinMapPicker({
 
     map.on("click", async (event: L.LeafletMouseEvent) => {
       const lat = Number(event.latlng.lat.toFixed(6));
-      const lng = Number(event.latlng.lng.toFixed(6));
+      const lng = Number(event.latlng.wrap().lng.toFixed(6));
       setIsResolvingAddress(true);
 
       try {

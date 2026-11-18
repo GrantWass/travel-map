@@ -392,6 +392,13 @@ def _append_bounding_box_filter(
         return where_sql, params
 
     min_lat, max_lat, min_lng, max_lng = bounding_box
+    if min_lng > max_lng:
+        return (
+            f"({where_sql}) AND t.geo_location IS NOT NULL AND ("
+            "t.geo_location::geometry && ST_MakeEnvelope(%s, %s, 180, %s, 4326) OR "
+            "t.geo_location::geometry && ST_MakeEnvelope(-180, %s, %s, %s, 4326))",
+            params + (min_lng, min_lat, max_lat, min_lat, max_lng, max_lat),
+        )
     where_with_bbox = (
         f"({where_sql})"
         " AND t.geo_location IS NOT NULL"

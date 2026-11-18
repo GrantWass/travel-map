@@ -431,7 +431,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                                             <p className="truncate text-xs font-medium text-foreground">{activity.title}</p>
                                                             <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
                                                                 <MapPin className="h-2.5 w-2.5 flex-shrink-0" />
-                                                                <span className="truncate">{formatAddress(activity.address, 2, { fromEnd: true })}</span>
+                                                                <span className="truncate" title={activity.address ?? undefined}>{formatAddress(activity.address)}</span>
                                                             </p>
                                                         </div>
                                                     </button>
@@ -450,7 +450,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                                             <p className="truncate text-xs font-medium text-foreground">{lodging.title}</p>
                                                             <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
                                                                 <BedDouble className="h-2.5 w-2.5 flex-shrink-0" />
-                                                                <span className="truncate">{formatAddress(lodging.address, 2, { fromEnd: true })}</span>
+                                                                <span className="truncate" title={lodging.address ?? undefined}>{formatAddress(lodging.address)}</span>
                                                             </p>
                                                         </div>
                                                     </button>

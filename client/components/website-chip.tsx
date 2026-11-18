@@ -1,5 +1,7 @@
 import { ExternalLink } from "lucide-react";
 
+import { linkSiteName } from "@/lib/booking-link";
+
 export default function WebsiteChip({
   url,
   variant = "default",
@@ -29,10 +31,11 @@ export default function WebsiteChip({
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex w-fit items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-xs font-medium text-primary transition-all duration-200 hover:bg-primary/10 hover:shadow-xs hover:border-primary/20 ${className ?? ""}`}
+      title={url}
+      className={`inline-flex w-fit max-w-full items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-xs font-medium text-primary transition-all duration-200 hover:bg-primary/10 hover:shadow-xs hover:border-primary/20 ${className ?? ""}`}
     >
-      <ExternalLink className="h-3 w-3" />
-      Website
+      <ExternalLink className="h-3 w-3 flex-shrink-0" />
+      <span className="max-w-[10rem] truncate">{linkSiteName(url)}</span>
     </a>
   );
 }

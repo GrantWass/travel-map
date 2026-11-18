@@ -171,34 +171,13 @@ function isCountyLike(value: string): boolean {
   return COUNTY_LIKE_TYPES.has(value) || /\b(county|parish)\b/i.test(value);
 }
 
-function removeCountySegments(label: string): string {
-  return label
-    .split(",")
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0 && !/\b(county|parish)\b/i.test(segment))
-    .join(", ");
-}
-
-function removeZipCodeSegments(label: string): string {
-  return label
-    .split(",")
-    .map((segment) =>
-      segment
-        .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
-        .replace(/\s{2,}/g, " ")
-        .trim(),
-    )
-    .filter(Boolean)
-    .join(", ");
-}
-
 function toNumber(value: string | null): number | null {
   if (!value) {
     return null;
   }
 
   const parsed = Number(value);
-  if (Number.isNaN(parsed)) {
+  if (!Number.isFinite(parsed)) {
     return null;
   }
 
@@ -223,10 +202,13 @@ async function searchNominatim(
     const latOffset = 0.25;
     const left = nearLon - lonOffset;
     const right = nearLon + lonOffset;
-    const top = nearLat + latOffset;
-    const bottom = nearLat - latOffset;
+    const top = Math.min(90, nearLat + latOffset);
+    const bottom = Math.max(-90, nearLat - latOffset);
 
-    params.set("viewbox", `${left},${top},${right},${bottom}`);
+    // A wrapped bias box is ambiguous to the provider; keep this search global.
+    if (left >= -180 && right <= 180 && Math.abs(nearLat) <= 90) {
+      params.set("viewbox", `${left},${top},${right},${bottom}`);
+    }
   }
 
   const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
@@ -262,7 +244,7 @@ async function searchNominatim(
         return null;
       }
 
-      const normalizedLabel = removeZipCodeSegments(removeCountySegments(label));
+      const normalizedLabel = label.trim();
       if (!normalizedLabel) {
         return null;
       }

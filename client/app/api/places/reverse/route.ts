@@ -4,26 +4,13 @@ interface ReverseResponse {
   display_name?: unknown;
 }
 
-function removeZipCodeSegments(label: string): string {
-  return label
-    .split(",")
-    .map((segment) =>
-      segment
-        .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
-        .replace(/\s{2,}/g, " ")
-        .trim(),
-    )
-    .filter((segment) => segment.length > 0)
-    .join(", ");
-}
-
 function toNumber(value: string | null): number | null {
   if (!value) {
     return null;
   }
 
   const parsed = Number(value);
-  if (Number.isNaN(parsed)) {
+  if (!Number.isFinite(parsed)) {
     return null;
   }
 
@@ -35,7 +22,7 @@ export async function GET(request: Request) {
   const lat = toNumber(searchParams.get("lat"));
   const lon = toNumber(searchParams.get("lon"));
 
-  if (lat === null || lon === null) {
+  if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
     return NextResponse.json({ error: "lat and lon are required" }, { status: 400 });
   }
 
@@ -66,7 +53,7 @@ export async function GET(request: Request) {
       throw new Error("No label found");
     }
 
-    const normalizedLabel = removeZipCodeSegments(label);
+    const normalizedLabel = label.trim();
     if (!normalizedLabel) {
       throw new Error("No normalized label found");
     }

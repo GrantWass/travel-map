@@ -4,14 +4,16 @@ from datetime import date, datetime, time
 from typing import Any
 
 from db import get_cursor
+from services.plan_journeys_service import ensure_journeys_schema
 
 
-SOURCE_TYPES = {"activity", "lodging", "custom", "flight"}
+SOURCE_TYPES = {"activity", "lodging", "custom", "journey"}
 SCHEDULE_TYPES = {"time", "night"}
 
 
 def _ensure_schema(cur) -> None:
     """Keep itinerary deploys usable when the one-time SQL has not run yet."""
+    ensure_journeys_schema()
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS plan_itinerary_items (
@@ -112,8 +114,8 @@ def _source_belongs_to_collection(
     else:
         cur.execute(
             """
-            SELECT 1 FROM plan_flights
-            WHERE owner_user_id = %s AND collection_name = %s AND flight_id = %s
+            SELECT 1 FROM plan_journeys
+            WHERE owner_user_id = %s AND collection_name = %s AND journey_id = %s
             """,
             (user_id, collection_name, source_id),
         )
@@ -176,7 +178,7 @@ def replace_plan_itinerary(
         if source_type is not None:
             if source_id is None or source_id <= 0:
                 raise ValueError("source_id must be greater than zero")
-            if source_type != "flight":
+            if source_type != "journey":  # round trips may schedule a journey twice
                 source_key = (
                     (source_type, source_id, _parse_day(raw.get("day_date")))
                     if schedule_type == "night"

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import L from "leaflet";
+import { nearbyLongitude, unwrapPoints, viewportBounds } from "@/lib/map-geography";
 import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster";
 import "leaflet.markercluster/dist/MarkerCluster.css";
@@ -9,7 +10,8 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 
 import { useTripMapStore } from "@/stores/trip-map-store";
 import type { TripActivity, TripLodging, Trip } from "@/lib/api-types";
-import type { MapBounds } from "@/lib/api-client";
+import type { MapBounds, PlanJourney } from "@/lib/api-client";
+import { hasRouteCoordinates, journeyModeMeta, journeyTitle } from "@/lib/journeys";
 import { createTripIcon, createClusterIcon, createActivityIcon, createLodgingIcon } from "@/components/map-icons";
 
 interface MapViewProps {
@@ -18,6 +20,7 @@ interface MapViewProps {
     onRightClick?: (lat: number, lng: number, clientX: number, clientY: number) => void;
     collectionActivities?: TripActivity[];
     collectionLodgings?: TripLodging[];
+    collectionJourneys?: PlanJourney[];
     collectionFocusKey?: number;
     onViewportChange?: (bounds: MapBounds, initial: boolean) => void;
 }
@@ -27,8 +30,6 @@ const DETAIL_ZOOM = 15;
 const INITIAL_USER_ZOOM = 12;
 const CITY_LEVEL_ZOOM = 12;
 const TRIP_MAX_ZOOM = 15;
-
-let hasAutoCenteredOnUser = false;
 
 interface StoredMapView {
     lat: number;
@@ -127,7 +128,7 @@ function getTripPoints(trip: Trip): [number, number][] {
 }
 
 function focusMapOnTrip(map: L.Map, trip: Trip) {
-    const bounds = L.latLngBounds(getTripPoints(trip));
+    const bounds = L.latLngBounds(unwrapPoints(getTripPoints(trip), map.getCenter().lng));
     if (!bounds.isValid()) {
         return;
     }
@@ -141,6 +142,7 @@ export default function MapView({
     onRightClick,
     collectionActivities,
     collectionLodgings,
+    collectionJourneys,
     collectionFocusKey,
     onViewportChange,
 }: MapViewProps) {
@@ -167,6 +169,7 @@ export default function MapView({
     const activeTripLocationRef = useRef<string | null>(null);
     const detailMarkersRef = useRef<L.Marker[]>([]);
     const collectionMarkersRef = useRef<L.Marker[]>([]);
+    const collectionRouteLinesRef = useRef<L.Polyline[]>([]);
     const lastCollectionFitKeyRef = useRef<string | null>(null);
     const lastFocusedLocationKeyRef = useRef<string | null>(null);
     const lastFocusedDetailKeyRef = useRef<string | null>(null);
@@ -197,18 +200,13 @@ export default function MapView({
             return;
         }
 
-        const usBounds = L.latLngBounds([13, -180], [76, -60]);
         const storedMapView = readStoredMapView();
-        if (storedMapView) {
-            hasAutoCenteredOnUser = true;
-        }
 
         const map = L.map(mapContainerRef.current, {
             center: storedMapView ? [storedMapView.lat, storedMapView.lng] : [39.5, -98.35],
             zoom: storedMapView ? storedMapView.zoom : 5,
-            minZoom: 5,
-            maxBounds: usBounds,
-            maxBoundsViscosity: 1.0,
+            minZoom: 2,
+            worldCopyJump: true,
             zoomControl: false,
             attributionControl: false,
             zoomAnimationThreshold: 3,
@@ -218,7 +216,7 @@ export default function MapView({
 
         L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${process.env.NEXT_PUBLIC_CARTO_API_KEY ?? ""}`, {
             maxZoom: 19,
-            minZoom: 5,
+            minZoom: 2,
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>',
             updateWhenIdle: true,
             keepBuffer: 3,
@@ -256,58 +254,42 @@ export default function MapView({
         const emitViewport = () => {
             persistMapView(map);
             const bounds = map.getBounds();
-            onViewportChangeRef.current?.({
-                minLat: bounds.getSouth(),
-                maxLat: bounds.getNorth(),
-                minLng: bounds.getWest(),
-                maxLng: bounds.getEast(),
-            }, isInitialViewport);
+            onViewportChangeRef.current?.(viewportBounds(
+                bounds.getSouth(), bounds.getNorth(), bounds.getWest(), bounds.getEast(),
+            ), isInitialViewport);
             isInitialViewport = false;
         };
+        const alignMarkers = () => {
+            const reference = map.getCenter().lng;
+            for (const marker of [...tripMarkersRef.current, ...detailMarkersRef.current, ...collectionMarkersRef.current]) {
+                const position = marker.getLatLng();
+                const lng = nearbyLongitude(position.lng, reference);
+                if (lng !== position.lng) marker.setLatLng([position.lat, lng]);
+            }
+            for (const line of collectionRouteLinesRef.current) {
+                const points = (line.getLatLngs() as L.LatLng[]).map((p): [number, number] => [p.lat, p.lng]);
+                line.setLatLngs(unwrapPoints(points, reference));
+            }
+        };
+        map.on("moveend", alignMarkers);
         map.on("moveend", emitViewport);
         map.whenReady(emitViewport);
         map.on("contextmenu", (e: L.LeafletMouseEvent) => {
             onRightClickRef.current?.(
                 e.latlng.lat,
-                e.latlng.lng,
+                e.latlng.wrap().lng,
                 e.originalEvent.clientX,
                 e.originalEvent.clientY,
             );
         });
 
-        let cancelled = false;
-        if (!hasAutoCenteredOnUser && navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    if (cancelled || hasAutoCenteredOnUser) {
-                        return;
-                    }
-
-                    if (
-                        selectedTripRef.current !== null ||
-                        fullScreenTripRef.current !== null ||
-                        selectedActivityRef.current !== null ||
-                        selectedLodgingRef.current !== null
-                    ) {
-                        hasAutoCenteredOnUser = true;
-                        return;
-                    }
-
-                    hasAutoCenteredOnUser = true;
-                    map.flyTo([position.coords.latitude, position.coords.longitude], INITIAL_USER_ZOOM, {
-                        duration: 1.2,
-                    });
-                },
-                () => {
-                    hasAutoCenteredOnUser = true;
-                },
-            );
-        }
-
         return () => {
-            cancelled = true;
             map.remove();
             mapRef.current = null;
+            // A recreated map must refit the active selection (including Strict Mode remounts).
+            lastFocusedLocationKeyRef.current = null;
+            lastFocusedDetailKeyRef.current = null;
+            lastCollectionFitKeyRef.current = null;
         };
     }, []);
 
@@ -332,7 +314,7 @@ export default function MapView({
             const fullScreenKey = getLocationKey(fullScreenTrip.latitude, fullScreenTrip.longitude);
             const representative =
                 mostRecentTrips.find((trip) => getLocationKey(trip.latitude, trip.longitude) === fullScreenKey) ?? fullScreenTrip;
-            const marker = L.marker([representative.latitude, representative.longitude], {
+            const marker = L.marker([representative.latitude, nearbyLongitude(representative.longitude, map.getCenter().lng)], {
                 icon: createTripIcon(representative, true),
             }).addTo(map);
             tripMarkersRef.current.push(marker);
@@ -368,7 +350,7 @@ export default function MapView({
         for (const trip of mostRecentTrips) {
             const tripLocationKey = getLocationKey(trip.latitude, trip.longitude);
             const isActive = selectedLocationKey !== null && selectedLocationKey === tripLocationKey;
-            const marker = L.marker([trip.latitude, trip.longitude], {
+            const marker = L.marker([trip.latitude, nearbyLongitude(trip.longitude, map.getCenter().lng)], {
                 icon: createTripIcon(trip, isActive),
             });
             (marker as unknown as { _trip: Trip })._trip = trip;
@@ -437,7 +419,7 @@ export default function MapView({
         for (const activity of focusTrip.activities) {
             if (!hasCoordinates(activity)) continue;
             if (getLocationKey(activity.latitude, activity.longitude) === tripLocationKey) continue;
-            const marker = L.marker([activity.latitude, activity.longitude], {
+            const marker = L.marker([activity.latitude, nearbyLongitude(activity.longitude, map.getCenter().lng)], {
                 icon: createActivityIcon(activity, selectedActivity?.activity_id === activity.activity_id),
             })
                 .addTo(map)
@@ -452,7 +434,7 @@ export default function MapView({
         for (const lodging of focusTrip.lodgings) {
             if (!hasCoordinates(lodging)) continue;
             if (getLocationKey(lodging.latitude, lodging.longitude) === tripLocationKey) continue;
-            const marker = L.marker([lodging.latitude, lodging.longitude], {
+            const marker = L.marker([lodging.latitude, nearbyLongitude(lodging.longitude, map.getCenter().lng)], {
                 icon: createLodgingIcon(lodging, selectedLodging?.lodge_id === lodging.lodge_id),
             })
                 .addTo(map)
@@ -542,10 +524,13 @@ export default function MapView({
 
         collectionMarkersRef.current.forEach((m) => m.remove());
         collectionMarkersRef.current = [];
+        collectionRouteLinesRef.current.forEach((line) => line.remove());
+        collectionRouteLinesRef.current = [];
 
         const activities = collectionActivities ?? [];
         const lodgings = collectionLodgings ?? [];
-        if (activities.length === 0 && lodgings.length === 0) {
+        const routes = (collectionJourneys ?? []).filter((journey) => journey.mode !== "flight" && hasRouteCoordinates(journey));
+        if (activities.length === 0 && lodgings.length === 0 && routes.length === 0) {
             lastCollectionFitKeyRef.current = null;
             return;
         }
@@ -554,7 +539,7 @@ export default function MapView({
 
         for (const activity of activities) {
             if (!hasCoordinates(activity)) continue;
-            const marker = L.marker([activity.latitude, activity.longitude], {
+            const marker = L.marker([activity.latitude, nearbyLongitude(activity.longitude, map.getCenter().lng)], {
                 icon: createActivityIcon(activity, false),
             }).addTo(map);
             collectionMarkersRef.current.push(marker);
@@ -563,11 +548,27 @@ export default function MapView({
 
         for (const lodging of lodgings) {
             if (!hasCoordinates(lodging)) continue;
-            const marker = L.marker([lodging.latitude, lodging.longitude], {
+            const marker = L.marker([lodging.latitude, nearbyLongitude(lodging.longitude, map.getCenter().lng)], {
                 icon: createLodgingIcon(lodging, false),
             }).addTo(map);
             collectionMarkersRef.current.push(marker);
             points.push([lodging.latitude, lodging.longitude]);
+        }
+
+        for (const journey of routes) {
+            if (!hasRouteCoordinates(journey)) continue;
+            const origin: [number, number] = [journey.origin_latitude, journey.origin_longitude];
+            const destination: [number, number] = [journey.destination_latitude, journey.destination_longitude];
+            const line = L.polyline(unwrapPoints([origin, destination], map.getCenter().lng), {
+                color: journeyModeMeta(journey.mode).color,
+                weight: 4,
+                opacity: 0.85,
+                dashArray: "8 8",
+            })
+                .addTo(map)
+                .bindTooltip(`${journeyModeMeta(journey.mode).label}: ${journeyTitle(journey)}`);
+            collectionRouteLinesRef.current.push(line);
+            points.push(origin, destination);
         }
 
         if (points.length > 0) {
@@ -577,13 +578,13 @@ export default function MapView({
                 .join("|")}`;
             if (lastCollectionFitKeyRef.current !== fitKey) {
                 lastCollectionFitKeyRef.current = fitKey;
-                const bounds = L.latLngBounds(points);
+                const bounds = L.latLngBounds(unwrapPoints(points, map.getCenter().lng));
                 if (bounds.isValid()) {
                     map.flyToBounds(bounds, { padding: [120, 100], maxZoom: TRIP_MAX_ZOOM, duration: 1.1 });
                 }
             }
         }
-    }, [collectionActivities, collectionLodgings, collectionFocusKey]);
+    }, [collectionActivities, collectionLodgings, collectionJourneys, collectionFocusKey]);
 
     // Auto-deselect when the user zooms out far enough that the selected trip
     // no longer makes sense at the current scale.
@@ -592,7 +593,7 @@ export default function MapView({
         if (!map || !selectedTrip) return;
 
         const points = getTripPoints(selectedTrip);
-        const bounds = L.latLngBounds(points.length > 1 ? points : [[selectedTrip.latitude, selectedTrip.longitude]]);
+        const bounds = L.latLngBounds(unwrapPoints(points, map.getCenter().lng));
 
         // The zoom level that would naturally fit this trip. Cap at TRIP_MAX_ZOOM
         // so a single-point trip (which would return maxZoom) doesn't set an
@@ -628,6 +629,14 @@ export default function MapView({
             if (resizeTimer) clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => {
                 map.invalidateSize({ animate: false });
+                // Opening the sidebar changes the available width after the first fit.
+                // Refit against the settled size so international stops stay on screen.
+                const trip = fullScreenTripRef.current ?? selectedTripRef.current;
+                if (trip && !selectedActivityRef.current && !selectedLodgingRef.current) {
+                    map.fitBounds(L.latLngBounds(unwrapPoints(getTripPoints(trip), map.getCenter().lng)), {
+                        padding: [120, 100], maxZoom: TRIP_MAX_ZOOM, animate: false,
+                    });
+                }
             }, 150);
         });
         observer.observe(container);
