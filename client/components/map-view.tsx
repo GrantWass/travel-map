@@ -105,6 +105,26 @@ function getMostRecentTripsByLocation(trips: Trip[]): Trip[] {
     return Array.from(mostRecentByLocation.values());
 }
 
+function bindPlanStopPopup(marker: L.Marker, stop: TripActivity | TripLodging, kind: string) {
+    const content = document.createElement("div");
+    content.style.overflowWrap = "anywhere";
+    const category = document.createElement("small");
+    category.textContent = kind;
+    const title = document.createElement("strong");
+    title.style.display = "block";
+    title.textContent = stop.title || kind;
+    content.append(category, title);
+    for (const detail of [stop.address, stop.description]) {
+        if (!detail) continue;
+        const paragraph = document.createElement("p");
+        paragraph.textContent = detail;
+        content.append(paragraph);
+    }
+    marker.getElement()?.setAttribute("aria-label", [kind, stop.title].filter(Boolean).join(", "));
+    marker.getElement()?.classList.add("plan-stop-marker");
+    marker.bindPopup(content, { maxWidth: 240, maxHeight: 150, offset: [0, -16] });
+}
+
 function clearMarkers(markers: L.Marker[]) {
     markers.forEach((marker) => marker.remove());
 }
@@ -542,6 +562,7 @@ export default function MapView({
             const marker = L.marker([activity.latitude, nearbyLongitude(activity.longitude, map.getCenter().lng)], {
                 icon: createActivityIcon(activity, false),
             }).addTo(map);
+            bindPlanStopPopup(marker, activity, "Activity");
             collectionMarkersRef.current.push(marker);
             points.push([activity.latitude, activity.longitude]);
         }
@@ -551,6 +572,7 @@ export default function MapView({
             const marker = L.marker([lodging.latitude, nearbyLongitude(lodging.longitude, map.getCenter().lng)], {
                 icon: createLodgingIcon(lodging, false),
             }).addTo(map);
+            bindPlanStopPopup(marker, lodging, "Stay");
             collectionMarkersRef.current.push(marker);
             points.push([lodging.latitude, lodging.longitude]);
         }
