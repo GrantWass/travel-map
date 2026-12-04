@@ -152,7 +152,12 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     const [expandedImage, setExpandedImage] = useState<{ src: string; alt: string } | null>(null);
     const [mapContextMenu, setMapContextMenu] = useState<{ x: number; y: number; lat: number; lng: number } | null>(null);
     const [plansError, setPlansError] = useState<string | null>(null);
+    const [mobilePlansMap, setMobilePlansMap] = useState(false);
     const [plansMapFocusKey, setPlansMapFocusKey] = useState(0);
+    useEffect(() => {
+        if (!plansPanelOpen) setMobilePlansMap(false);
+    }, [plansPanelOpen]);
+
     const [pendingMapBounds, setPendingMapBounds] = useState<MapBounds | null>(null);
     const hasLoadedInitialViewportRef = useRef(false);
     const { loadBounds, isRefreshing: isRefreshingViewport, error: viewportError } = useMapViewportTrips();
@@ -1016,7 +1021,10 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             <div className="flex h-full w-full">
                 {!isMobileTripView && (
                 <div
-                    className="h-full flex-shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
+                    className={cn("h-full flex-shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]",
+                        mapPanels.showPlansPanel && "max-md:absolute max-md:inset-x-0 max-md:z-[1100]",
+                        mapPanels.showPlansPanel && mobilePlansMap && "max-md:hidden",
+                    )}
                     style={{
                         width:
                                 mapPanels.showSidebar || mapPanels.showSearchPanel || mapPanels.showPlansPanel ? REVIEW_PANEL_WIDTH : 0,
@@ -1052,6 +1060,10 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                             collections={collections}
                             collectionDetails={collectionDetails}
                             selectedCollection={selectedCollection}
+                            onShowMap={() => {
+                                setMobilePlansMap(true);
+                                setPlansMapFocusKey((key) => key + 1);
+                            }}
                             onSelectCollection={(scope) => {
                                 setSelectedCollection(scope);
                                 setPlansMapFocusKey((key) => key + 1);
@@ -1145,6 +1157,11 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         } : undefined}
                         onViewportChange={handleViewportChange}
                     />
+                    {mapPanels.showPlansPanel && mobilePlansMap && (
+                        <button type="button" className="app-control absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] min-h-11 -translate-x-1/2 rounded-full px-5 text-sm font-semibold md:hidden" onClick={() => setMobilePlansMap(false)}>
+                            List view
+                        </button>
+                    )}
                     {pendingMapBounds && !mapPanels.showAnyLeftSidebar && (
                         <button
                             type="button"
@@ -1326,7 +1343,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 active={mapPanels.showSearchPanel ? "search" : mapPanels.showPlansPanel ? "plans" : "explore"}
                 onExplore={() => { clearSelections(); closeSearchPanel(); closePlansPanel(); }}
                 onSearch={openSearchPanel}
-                onPlans={() => requireAuth("plans", togglePlansPanel)}
+                onPlans={() => requireAuth("plans", () => mobilePlansMap && mapPanels.showPlansPanel ? setMobilePlansMap(false) : togglePlansPanel())}
                 onAddTrip={() => requireAuth("add-trip", () => router.push(`/trips?returnTo=${encodeURIComponent(pathname || "/")}`))}
                 onFriends={() => requireAuth("friends", () => setFriendsOpen(true))}
                 onProfile={() => requireAuth("profile", () => { if (userId !== null) void openProfile(userId, "top-right"); })}

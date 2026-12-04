@@ -92,6 +92,7 @@ interface PlansSidebarPanelProps {
   onUpdateJourney: (journeyId: number, patch: PlanJourneyPayload) => void;
   onDeleteJourney: (journeyId: number) => void;
   onUpdateCollectionDates: (name: string, startDate: string | null, endDate: string | null) => void;
+  onShowMap: () => void;
   onSelectCollection: (name: string | null) => void;
 }
 
@@ -591,6 +592,7 @@ export default function PlansSidebarPanel({
   onUpdateJourney,
   onDeleteJourney,
   onUpdateCollectionDates,
+  onShowMap,
   onSelectCollection,
 }: PlansSidebarPanelProps) {
   const [newCollectionName, setNewCollectionName] = useState("");
@@ -920,7 +922,7 @@ export default function PlansSidebarPanel({
             <button
               type="button"
               onClick={() => onSelectCollection(name)}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              className="hidden h-8 w-8 items-center justify-center rounded-full bg-secondary/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground md:flex"
               aria-label="Center plan on map"
               title="Center plan on map"
             >
@@ -1029,6 +1031,9 @@ export default function PlansSidebarPanel({
         }}
         onCancel={() => setConfirmDeleteCollectionName(null)}
       />
+      <button type="button" onClick={onShowMap} className="mx-4 my-2 flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-secondary text-sm font-semibold md:hidden">
+        <MapPin className="h-4 w-4" /> Map view
+      </button>
       {openCollection !== null ? (
         renderCollectionDetail(openCollection)
       ) : (
