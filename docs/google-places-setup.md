@@ -24,8 +24,9 @@ Key properties:
   Nominatim for the rest of the day, so overage charges are structurally
   impossible.
 - **Session tokens**: each picker instance generates a UUID session token that
-  bundles all autocomplete keystrokes with the final details call. Google bills
-  this as one session — keystrokes are free.
+  ties all autocomplete keystrokes to the final details call, which must send the
+  same token. The first 12 keystroke requests of a session are billed as
+  Autocomplete Requests; any after that are free.
 - Coordinates are resolved **only when a user actually picks a suggestion**
   (one Essentials-tier details call per selection), never per keystroke.
 
@@ -33,10 +34,11 @@ Key properties:
 
 | Call | SKU | Free tier | Then |
 |---|---|---|---|
-| Autocomplete keystrokes | Session Usage | Unlimited (in-session) | $0 |
+| Autocomplete, first 12 per session (all of them if nothing is picked) | Autocomplete Requests | 10,000/month | ~$2.83 / 1,000 |
+| Autocomplete, 13th onwards in a session | Session Usage | Unlimited | $0 |
 | Selection → coordinates | Place Details Essentials | 10,000/month | ~$5 / 1,000 |
 
-For typical traffic this stays at $0. The old flat $200/month Google credit no
+Daily caps (below) keep this at $0. The old flat $200/month Google credit no
 longer exists — free allowances are per-SKU.
 
 ## Setup steps
@@ -50,10 +52,11 @@ longer exists — free allowances are per-SKU.
 4. **APIs & Services → Credentials** → **Create credentials → API key**.
 5. Recommended: restrict the key via **API restrictions** to
    "Places API (New)" only.
-6. Recommended: set a hard daily cap under
-   **APIs & Services → Quotas** → "Places API (New) → Autocomplete Requests"
-   (e.g. 1,000/day). Combined with the circuit breaker, this makes it
-   impossible to exceed free-tier levels.
+6. Set hard daily caps under **APIs & Services → Quotas** for both
+   AutocompletePlacesRequest and GetPlaceRequest. Production uses 320/day each:
+   at most 9,920 a month, inside the 10,000 free. The free tier is shared by
+   every project on the billing account, and local development uses the same caps.
+   When a cap is hit, search falls back to OpenStreetMap until the next day.
 7. Set the environment variable wherever the Next.js client is deployed:
 
    ```
@@ -64,6 +67,9 @@ longer exists — free allowances are per-SKU.
    - **Never prefix with `NEXT_PUBLIC_`** — the key is used server-side only
      and must not reach the browser bundle.
 8. Redeploy / restart the client server.
+
+Production uses the key "Travela production (Places only)" in the Google Cloud
+project `project-f2d13d2e-10c6-4f12-a3c` (the one with billing).
 
 ## Verifying it works
 

@@ -240,7 +240,10 @@ test("travel form fits a narrow drawer, reads booking links, and dated travel la
   await expect(page.getByRole("radio", { name: "Train" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByText(/From Amtrak: NYP → WAS · 2026-09-04/)).toBeVisible();
   await expect(page.getByLabel("Departure date")).toHaveValue("2026-09-04");
+  // The bottom navigation must not cover the end of the form, even on a short phone.
+  await page.setViewportSize({ width: 320, height: 568 });
   await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toHaveCount(0);
 
   // Opening the itinerary puts the dated flight on its booked day and widens the window to include it.
   await page.getByRole("button", { name: "Open itinerary for Chicago" }).click();

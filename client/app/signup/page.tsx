@@ -133,7 +133,9 @@ function SignUpContent() {
                 if (!response.ok) {
                     const result = await response.json();
                     await supabase.auth.signOut();
-                    setError(result.error || "Could not create your account.");
+                    setError(response.status === 409
+                        ? "An account with this email already exists. Sign in instead."
+                        : result.error || "Could not create your account.");
                     return;
                 }
                 user = await loadSupabaseUser(accessToken);

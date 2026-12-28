@@ -103,3 +103,37 @@ test("a plan owner can add and remove a friend as an editor", async ({ page }, t
   await remove.click();
   await expect(remove).toHaveCount(0);
 });
+
+test("an editor can leave a shared plan", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "One browser is sufficient for leaving a plan");
+  const user = { user_id: 2, name: "Sam", email: "sam@example.com", verified: true, completed_onboarding_tours: ["welcome"] };
+  const empty = { saved_activity_ids: [], saved_lodging_ids: [], saved_items: [], custom_items: [], journeys: [], collections: [] };
+  let member = true;
+  const personal = () => ({ ...empty, shared_collections: member ? [{ collection_id: 42, name: "Chicago", owner_name: "Alex" }] : [] });
+  await page.addInitScript((cachedUser) => {
+    window.localStorage.setItem("travel-map.session-user.v1", JSON.stringify(cachedUser));
+  }, user);
+  await page.route("http://localhost:5001/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/me") return route.fulfill({ json: { authenticated: true, user } });
+    if (url.pathname === "/users/me/plans/shared/42/membership" && route.request().method() === "DELETE") {
+      member = false;
+      return route.fulfill({ json: personal() });
+    }
+    if (url.pathname === "/users/me/plans") {
+      return route.fulfill({ json: url.searchParams.get("shared_collection") === "42" ? { ...empty, collections: ["Chicago"] } : personal() });
+    }
+    if (url.pathname === "/trips/deferred-ids") return route.fulfill({ json: { trip_ids: [] } });
+    if (url.pathname === "/trips/children-batch") return route.fulfill({ json: { children: [] } });
+    if (url.pathname === "/trips") return route.fulfill({ json: { trips: [] } });
+    return route.fulfill({ status: 404, json: { error: "not found" } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open plans" }).click();
+  await page.getByRole("region", { name: "Shared with you" }).getByRole("button", { name: "Chicago Alex" }).click();
+  await page.getByRole("button", { name: 'Leave plan "Chicago"' }).click();
+  await page.getByRole("button", { name: "Leave", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Shared with you" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Chicago" })).toHaveCount(0);
+});

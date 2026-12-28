@@ -21,7 +21,7 @@ const FriendsModal = dynamic(() => import("@/components/friends-modal"));
 
 import OwnerFilterSlider from "@/components/owner-filter-slider";
 import { buildSignupHref, getInviteTokenFromSearch, getStoredInviteToken, persistInviteToken } from "@/lib/auth-navigation";
-import { toUserProfileFromApi, addCustomPlanItem, addPlanJourney, deletePlanJourney, updatePlanJourney, createPlanCollection, deleteCustomPlanItem, deletePlanCollection, deleteTrip, getUnreadCommentCounts, getSavedPlans, getTripFull, getUserProfile, markTripCommentsRead, moveActivityToCollection, moveCustomPlanItemToCollection, moveLodgingToCollection, updateCustomPlanItem, updatePlanCollectionDates, toggleSavedActivity as toggleSavedActivityApi, toggleSavedLodging as toggleSavedLodgingApi } from "@/lib/api-client";
+import { toUserProfileFromApi, addCustomPlanItem, addPlanJourney, deletePlanJourney, leaveSharedPlan, updatePlanJourney, createPlanCollection, deleteCustomPlanItem, deletePlanCollection, deleteTrip, getUnreadCommentCounts, getSavedPlans, getTripFull, getUserProfile, markTripCommentsRead, moveActivityToCollection, moveCustomPlanItemToCollection, moveLodgingToCollection, updateCustomPlanItem, updatePlanCollectionDates, toggleSavedActivity as toggleSavedActivityApi, toggleSavedLodging as toggleSavedLodgingApi } from "@/lib/api-client";
 import type { TripActivity, Trip, TripLodging, User } from "@/lib/api-types";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/components/ui/use-mobile";
@@ -1130,6 +1130,11 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                             sharedCollections={sharedCollections.userId === userId ? sharedCollections.plans : []}
                             onOpenSharedPlan={(plan) => void openSharedPlan(plan)}
                             onCloseSharedPlan={closeSharedPlan}
+                            onLeaveSharedPlan={(plan) => withPlans(async () => {
+                                const plans = await leaveSharedPlan(plan.collection_id);
+                                closeSharedPlan();
+                                return plans;
+                            })}
                             savedActivities={savedActivities}
                             savedLodgings={savedLodgings}
                             customItems={visibleCustomItems}

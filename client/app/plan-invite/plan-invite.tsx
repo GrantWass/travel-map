@@ -63,7 +63,7 @@ export default function PlanInvite() {
                 {token === undefined || authStatus === "loading" ? (
                     <p role="status" className="text-sm text-muted-foreground">Opening invitation…</p>
                 ) : token === null ? (
-                    <p className="text-sm text-muted-foreground">Open the invite link from your email or text to join.</p>
+                    <p className="text-sm text-muted-foreground">This invite link is incomplete. Open the full link you were sent, or ask the plan’s owner for a new one.</p>
                 ) : authStatus === "authenticated" ? (
                     <>
                         <p className="text-sm text-muted-foreground">

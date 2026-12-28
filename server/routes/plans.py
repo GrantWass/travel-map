@@ -11,6 +11,7 @@ from db import get_cursor, use_transaction_cursor
 from services.auth_service import require_authenticated_user, to_nullable_string
 from services.plan_collaboration_service import (
     can_edit_item,
+    leave_shared_collection,
     list_shared_collections,
     lock_shared_collection,
     manage_collaborators,
@@ -410,6 +411,17 @@ def plan_collaborators():
     if request.method == "POST" and all(editor["user_id"] != member_id for editor in editors):
         return jsonify({"error": "Only accepted friends can be added as editors."}), 403
     return jsonify({"editors": editors}), 200
+
+
+@plans_bp.route("/users/me/plans/shared/<int:collection_id>/membership", methods=["DELETE"])
+def leave_shared_plan(collection_id: int):
+    user = require_authenticated_user()
+    if not 0 < collection_id < 2**63:
+        abort(404)
+    leave_shared_collection(user["user_id"], collection_id)
+    plans = get_user_plans(user["user_id"])
+    plans["shared_collections"] = list_shared_collections(user["user_id"])
+    return jsonify(plans), 200
 
 
 @plans_bp.route("/users/me/plans/editor-invite", methods=["GET", "POST", "DELETE"])

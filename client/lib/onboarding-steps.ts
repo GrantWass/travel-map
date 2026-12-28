@@ -25,7 +25,7 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: "add-trip",
     title: "Log your own trip",
-    description: "Tap + to add a trip with dates, photos, stays, and activities. Choose who can see it and add collaborators who can edit it with you.",
+    description: "Add a trip with dates, photos, stays, and activities. Choose who can see it and add collaborators who can edit it with you.",
     targetSelector: '[data-spotlight="add-trip"]',
     Icon: Plus,
   },

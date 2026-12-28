@@ -20,6 +20,14 @@ def list_shared_collections(user_id):
         return cur.fetchall()
 
 
+def leave_shared_collection(user_id, collection_id):
+    with get_cursor(commit=True) as cur:
+        cur.execute(
+            "DELETE FROM plan_collaborators WHERE collection_id = %s AND user_id = %s",
+            (collection_id, user_id),
+        )
+
+
 def manage_collaborators(owner_id, name, method, member_id=None):
     with get_cursor(commit=True) as cur:
         cur.execute(

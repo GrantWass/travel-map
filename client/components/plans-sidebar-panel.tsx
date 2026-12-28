@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BedDouble,
   Check,
+  LogOut,
   ChevronDown,
   ChevronRight,
   ClipboardCopy,
@@ -81,6 +82,7 @@ interface PlansSidebarPanelProps {
   sharedCollections: SharedPlanCollection[];
   onOpenSharedPlan: (plan: SharedPlanCollection) => void;
   onCloseSharedPlan: () => void;
+  onLeaveSharedPlan: (plan: SharedPlanCollection) => void;
   onClose: () => void;
   onOpenTrip: (tripId: number) => void;
   onToggleSavedActivity: (activityId: number) => void;
@@ -787,6 +789,7 @@ export default function PlansSidebarPanel({
   sharedCollections,
   onOpenSharedPlan,
   onCloseSharedPlan,
+  onLeaveSharedPlan,
   onClose,
   onOpenTrip,
   onToggleSavedActivity,
@@ -819,6 +822,7 @@ export default function PlansSidebarPanel({
   const [draftEndDate, setDraftEndDate] = useState("");
   const [expandedPlanItemKey, setExpandedPlanItemKey] = useState<string | null>(null);
   const [collapsedCollectionKeys, setCollapsedCollectionKeys] = useState<Set<string>>(() => new Set());
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDeleteCollectionName, setConfirmDeleteCollectionName] = useState<string | null>(null);
 
   const totalCount = savedActivities.length + savedLodgings.length + customItems.length + journeys.length;
@@ -1142,7 +1146,17 @@ export default function PlansSidebarPanel({
             >
               <MapPin className="h-4 w-4" />
             </button>
-            {!sharedPlan && (
+            {sharedPlan ? (
+              <button
+                type="button"
+                onClick={() => setConfirmLeave(true)}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive"
+                aria-label={`Leave plan "${name}"`}
+                title="Leave plan"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            ) : (
               <>
                 <ShareMenu key={name} collectionName={name} onError={setActionError} />
                 <button
@@ -1250,6 +1264,17 @@ export default function PlansSidebarPanel({
           openPlan(null);
         }}
         onCancel={() => setConfirmDeleteCollectionName(null)}
+      />
+      <ConfirmDialog
+        open={confirmLeave && Boolean(sharedPlan)}
+        title="Leave plan?"
+        description={`You won't be able to see or edit "${sharedPlan?.name}" anymore. ${sharedPlan?.owner_name || "The owner"} can invite you again.`}
+        confirmLabel="Leave"
+        onConfirm={() => {
+          setConfirmLeave(false);
+          if (sharedPlan) onLeaveSharedPlan(sharedPlan);
+        }}
+        onCancel={() => setConfirmLeave(false)}
       />
       <button type="button" onClick={onShowMap} className="mx-4 my-2 flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-secondary text-sm font-semibold md:hidden">
         <MapPin className="h-4 w-4" /> Map view

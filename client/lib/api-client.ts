@@ -533,6 +533,11 @@ export async function acceptPlanEditorInvite(token: string) {
   });
 }
 
+/** Give up editing access to someone else's plan. */
+export async function leaveSharedPlan(collectionId: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(`/users/me/plans/shared/${collectionId}/membership`, { method: "DELETE" });
+}
+
 export async function updatePlanEditor(collectionName: string, userId: number, method: "POST" | "DELETE") {
   return requestJson<{ editors: PlanEditor[] }>("/users/me/plans/collaborators", {
     method,

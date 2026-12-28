@@ -30,11 +30,15 @@ export async function GET(request: Request) {
     "X-Goog-FieldMask": "id,formattedAddress,location",
   };
 
+  // The token that ends the search session; without it Google bills every keystroke separately.
+  const query = new URLSearchParams({ languageCode: "en" });
+  if (sessionToken) query.set("sessionToken", sessionToken);
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 4_000);
 
   try {
-    const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=en`, {
+    const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?${query}`, {
       method: "GET",
       headers,
       signal: controller.signal,
