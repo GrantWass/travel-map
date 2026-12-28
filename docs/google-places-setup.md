@@ -41,7 +41,7 @@ Key properties:
 | Autocomplete, 13th onwards in a session | Session Usage | Unlimited | $0 |
 | Selection → coordinates | Place Details Essentials | 10,000/month | ~$5 / 1,000 |
 
-Daily caps (below) keep this at $0. The old flat $200/month Google credit no
+Daily caps (below) limit what this can cost. The old flat $200/month Google credit no
 longer exists — free allowances are per-SKU.
 
 ## Setup steps
@@ -56,9 +56,14 @@ longer exists — free allowances are per-SKU.
 5. Recommended: restrict the key via **API restrictions** to
    "Places API (New)" only.
 6. Set hard daily caps under **APIs & Services → Quotas** for both
-   AutocompletePlacesRequest and GetPlaceRequest. Production uses 320/day each:
-   at most 9,920 a month, inside the 10,000 free. The free tier is shared by
+   AutocompletePlacesRequest and GetPlaceRequest. Production uses 1,000/day for
+   autocomplete (at worst about $57 a month if hit every day) and 320/day for place
+   details (always inside the 10,000 free). The free tier is shared by
    every project on the billing account, and local development uses the same caps.
+   Google shares a small daily cap out unevenly between its regions: from Vercel's
+   default region (iad1) every search was rejected with 429 after a couple of dozen
+   calls project-wide. `client/vercel.json` therefore runs functions in cle1, where
+   the same cap works. If searches all return `"source":"nominatim"`, check this first.
    When a cap is hit, search falls back to OpenStreetMap until the quota resets.
 7. Set the environment variable wherever the Next.js client is deployed:
 
