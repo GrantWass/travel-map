@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 
+import { englishAddress, englishPlaceLabel } from "../../../lib/english-place";
+
 interface NominatimResult {
   display_name?: unknown;
+  namedetails?: unknown;
   lat?: unknown;
   lon?: unknown;
   type?: unknown;
@@ -144,7 +147,7 @@ async function searchGooglePlaces(
 
           return {
             label: mainText ?? fullText!,
-            address: secondaryText ?? fullText ?? mainText!,
+            address: englishAddress(secondaryText ?? fullText ?? mainText!),
             placeId,
             needsDetails: true as const,
           };
@@ -195,6 +198,8 @@ async function searchNominatim(
     format: "jsonv2",
     limit: mode === "city" ? "12" : "8",
     addressdetails: "1",
+    namedetails: "1",
+    "accept-language": "en",
   });
 
   if (mode === "address" && nearLat !== null && nearLon !== null) {
@@ -244,7 +249,7 @@ async function searchNominatim(
         return null;
       }
 
-      const normalizedLabel = label.trim();
+      const normalizedLabel = englishPlaceLabel(label, item.namedetails);
       if (!normalizedLabel) {
         return null;
       }

@@ -1,3 +1,5 @@
+export const PLAN_EDITOR_INVITE_PATH = "/plan-invite";
+
 const INVITE_TOKEN_CACHE_KEY = "travel-map.pending-invite-token.v1";
 
 function normalizeInviteToken(token: string | null | undefined): string | null {
@@ -68,4 +70,12 @@ export function buildSignupHref(options?: {
 
   const query = params.toString();
   return query ? `/signup?${query}` : "/signup";
+}
+
+export function sanitizeNextPath(rawPath: string | null): string {
+  if (!rawPath?.startsWith("/") || rawPath.startsWith("//") || /[\\\x00-\x20]/.test(rawPath)) {
+    return "/";
+  }
+  const pathname = new URL(rawPath, "https://travela.invalid").pathname.replace(/\/+$/, "");
+  return pathname === "/signup" || pathname === "/setup" ? "/" : rawPath;
 }

@@ -32,6 +32,16 @@ test('viewport queries distinguish crossing, wrapped and whole-world views', () 
   assert.deepEqual(viewportBounds(-20, 20, -190, -170), viewportBounds(-20, 20, 170, 190));
   assert.deepEqual(viewportBounds(-95, 95, -240, 240), { minLat: -90, maxLat: 90, minLng: -180, maxLng: 180 });
 });
+test('place labels read in English and keep a name when no translation exists', () => {
+  const { englishAddress, englishPlaceLabel } = require('../../lib/english-place.ts');
+  assert.equal(englishPlaceLabel('Jhaban Road, แขวงศรีวิชัย, Chiang Mai, 55520, Thailand'), 'Jhaban Road, Chiang Mai, 55520, Thailand');
+  assert.equal(englishPlaceLabel('วัดโพธิ์, Bangkok, Thailand', { name: 'วัดโพธิ์', 'name:en': 'Wat Pho' }), 'Wat Pho, Bangkok, Thailand');
+  assert.equal(englishPlaceLabel('ร้านข้าว, 12/3, Bangkok, Thailand', { name: 'ร้านข้าว' }), 'ร้านข้าว, 12/3, Bangkok, Thailand');
+  assert.equal(englishPlaceLabel('Rim Ping, ถนน เจริญราษฎร์ Chang Moi, Thailand'), 'Rim Ping, Chang Moi, Thailand');
+  assert.equal(englishAddress('ถนนอิศรา Krabi, Krabi, Thailand'), 'Krabi, Krabi, Thailand');
+  assert.equal(englishAddress('ถนนอิศรา'), 'ถนนอิศรา');
+  assert.equal(englishPlaceLabel('Avenida Paulista, 1578, São Paulo, Brasil'), 'Avenida Paulista, 1578, São Paulo, Brasil');
+});
 test('search, reverse lookup and university handlers preserve global results', async () => {
   const originalFetch = global.fetch;
   const originalKey = process.env.GOOGLE_PLACES_API_KEY;
@@ -57,6 +67,7 @@ test('search, reverse lookup and university handlers preserve global results', a
     const schools = await university(new Request('http://localhost/api/universities?name=Tokyo'));
     assert.deepEqual((await schools.json()).universities, ['University of Tokyo']);
     assert.ok(urls.every(url => !new URL(url).searchParams.has('country')));
+    assert.ok(urls.filter(url => url.includes('nominatim')).every(url => new URL(url).searchParams.get('accept-language') === 'en'));
   } finally {
     global.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.GOOGLE_PLACES_API_KEY;

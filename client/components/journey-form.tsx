@@ -447,7 +447,7 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
         tabIndex={0}
         onClick={onToggleExpanded}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onToggleExpanded(); } }}
-        className={`cursor-pointer rounded-xl border bg-card transition-all ${isExpanded ? "shadow-md" : "border-border hover:-translate-y-px hover:shadow-sm"}`}
+        className={`w-full min-w-0 max-w-full [overflow-wrap:anywhere] cursor-pointer rounded-xl border bg-card transition-all ${isExpanded ? "shadow-md" : "border-border hover:-translate-y-px hover:shadow-sm"}`}
         style={isExpanded ? { borderColor: `${meta.color}80` } : undefined}
       >
         <div className="flex items-center gap-3 p-3">
@@ -455,9 +455,9 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
             <Icon className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <p className="truncate text-sm font-medium text-foreground">{journeyTitle(journey)}</p>
-              {price && <span className="ml-auto flex-shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground">{price}</span>}
+              {price && <span className="max-w-full rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground">{price}</span>}
             </div>
             <p className="truncate text-xs text-muted-foreground">{summary || `${meta.label} · add a date`}</p>
             {(journey.travelers ?? []).length > 0 && (
@@ -469,15 +469,15 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
           {isExpanded ? <ChevronUp className="h-4 w-4 flex-shrink-0 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 flex-shrink-0 text-muted-foreground" />}
         </div>
         {isExpanded && (
-          <div className="flex flex-col gap-2 border-t border-border/40 px-3 pb-3 pt-2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <div className="flex min-w-0 flex-col gap-2 border-t border-border/40 px-3 pb-3 pt-2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             {outbound && <p className="text-xs text-foreground"><span className={LABEL_CLASS}>Outbound </span>{outbound}</p>}
             {inbound && <p className="text-xs text-foreground"><span className={LABEL_CLASS}>Return </span>{inbound}</p>}
             {journey.notes && <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{journey.notes}</p>}
             <div className="flex flex-wrap items-center gap-2">
               {directions && <a href={directions} target="_blank" rel="noreferrer" className="text-xs font-medium hover:underline" style={{ color: meta.color }}>Directions in Google Maps</a>}
               {journey.link_url && (
-                <span className="inline-flex items-center gap-1">
-                  <WebsiteChip url={journey.link_url} />
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                  <WebsiteChip url={journey.link_url} className="min-w-0" />
                   {journey.mode === "flight" && (
                     <button type="button" onClick={() => setConfirmRemoveLink(true)} className="inline-flex items-center rounded-full p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" aria-label="Remove link and imported details" title="Remove link and imported details">
                       <X className="h-3 w-3" />

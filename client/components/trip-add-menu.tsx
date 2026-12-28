@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, Plane } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-interface StudentAddMenuProps {
+interface TripAddMenuProps {
     visible: boolean;
     onAddTrip?: () => void;
 }
 
-export default function StudentAddMenu({ visible, onAddTrip }: StudentAddMenuProps) {
+export default function TripAddMenu({ visible, onAddTrip }: TripAddMenuProps) {
     const [open, setOpen] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
 
@@ -29,7 +29,7 @@ export default function StudentAddMenu({ visible, onAddTrip }: StudentAddMenuPro
     if (!visible) return null;
 
     return (
-        <div ref={containerRef} data-spotlight="add-trip" className="absolute bottom-4 left-4 z-[1000] flex flex-col items-start">
+        <div ref={containerRef} className="absolute bottom-4 left-4 z-[1000] flex flex-col items-start">
             <div className="mb-3 flex flex-col items-start gap-2">
                 <button
                     onClick={() => {
@@ -55,6 +55,7 @@ export default function StudentAddMenu({ visible, onAddTrip }: StudentAddMenuPro
                     "flex h-14 w-14 items-center justify-center rounded-full border border-primary/40 bg-gradient-to-br from-primary to-primary/90 text-primary-foreground shadow-xl shadow-primary/25 transition-all duration-[250ms] ease-out hover:scale-[1.03] hover:shadow-2xl hover:shadow-primary/30",
                     open && "rotate-45",
                 )}
+                data-spotlight="add-trip"
                 aria-label={open ? "Close quick add menu" : "Open quick add menu"}
                 aria-expanded={open}
             >

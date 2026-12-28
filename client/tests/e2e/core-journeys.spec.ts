@@ -38,17 +38,63 @@ test("mobile navigation opens search and protects trip creation", async ({ page 
   await expect(page.getByRole("dialog")).toContainText("Create an account to add trips");
 });
 
-test("signup and setup routes expose accessible primary forms", async ({ page }) => {
+test("signup opens the map and walks a new account through planning", async ({ page }) => {
+  const user = { user_id: 42, name: "Sam", email: "sam@example.com", verified: false, completed_onboarding_tours: [] as string[] };
+  const supabaseUser = { id: "a04ffa90-83cc-4994-8186-585afd7acf1d", email: user.email, aud: "authenticated" };
+  let created = false;
+  await page.route(/\/auth\/v1\/signup/, (route) => route.fulfill({
+    json: { access_token: "signup-session", refresh_token: "signup-refresh", expires_in: 3600, user: supabaseUser },
+  }));
+  await page.route("http://localhost:5001/create-user", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ name: user.name, email: user.email, password: "test-password" });
+    expect(route.request().headers().authorization).toBe("Bearer signup-session");
+    created = true;
+    return route.fulfill({ status: 201, json: { user_id: user.user_id } });
+  });
+  await page.route("http://localhost:5001/me", (route) => route.fulfill(created
+    ? { json: { authenticated: true, user } }
+    : { status: 401, json: { authenticated: false } }));
+  await page.route("http://localhost:5001/users/me/onboarding", (route) => {
+    user.completed_onboarding_tours = route.request().postDataJSON().completed_step_ids;
+    return route.fulfill({ json: { message: "onboarding updated", user } });
+  });
+
   await page.goto("/signup");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(page.locator("input[type='email']")).toBeVisible();
-  await page.goto("/setup?accountType=traveler");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.getByLabel("Display name", { exact: true }).fill(user.name);
+  await page.getByLabel("Email", { exact: true }).fill(user.email);
+  await page.getByLabel("Password", { exact: true }).fill("test-password");
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+
+  await expect(page).toHaveURL("/");
+  const tour = page.getByRole("dialog", { name: "Find your next trip" });
+  await expect(tour).toBeVisible();
+  const next = page.getByRole("button", { name: "Next" });
+  await next.click();
+  await expect(page.getByRole("dialog")).toContainText("Open a pin");
+  await next.click();
+  await expect(page.getByRole("dialog")).toContainText("add collaborators who can edit");
+  await next.click();
+  await expect(page.getByRole("dialog")).toContainText("Save to Plans");
+  await next.click();
+  await expect(page.getByRole("dialog")).toContainText("day-by-day itinerary");
+  await expect(page.getByRole("dialog")).toContainText("invite someone to edit");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(user.completed_onboarding_tours).toContain("save-places");
+  await page.reload();
+  await expect(page.locator(".leaflet-container")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("old setup links send unauthenticated visitors to signup with their destination", async ({ page }) => {
+  await page.goto("/setup?accountType=student&next=%2Ftrips");
+  await expect(page).toHaveURL("/signup?next=%2Ftrips");
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
 });
 
 test("unfinished trip drafts survive navigation and reload", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("desktop"), "One browser is sufficient for persistence");
-  const user = { user_id: 1, name: "Test Traveler", email: "test@example.com", verified: true, completed_onboarding_tours: [] };
+  const user = { user_id: 1, name: "Test Traveler", email: "test@example.com", verified: false, completed_onboarding_tours: ["welcome"] };
   await page.addInitScript((cachedUser) => {
     window.localStorage.setItem("travel-map.session-user.v1", JSON.stringify(cachedUser));
   }, user);
@@ -64,7 +110,7 @@ test("unfinished trip drafts survive navigation and reload", async ({ page }, te
 
 test("trip query links open the requested trip for authenticated users", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("desktop"), "One browser is sufficient for deep links");
-  const user = { user_id: 1, name: "Test Traveler", email: "test@example.com", verified: true, completed_onboarding_tours: [] };
+  const user = { user_id: 1, name: "Test Traveler", email: "test@example.com", verified: false, completed_onboarding_tours: ["welcome"] };
   const trip = {
     trip_id: 50,
     thumbnail_url: "/placeholder-trip.svg",
@@ -102,8 +148,9 @@ test("plans can calculate, save, map, and schedule a drive", async ({ page }, te
   const customItems = [
     { custom_item_id: 11, title: "Hotel", address: "1 Main St", latitude: 41.88, longitude: -87.63, collection_name: "Chicago", item_type: "lodging" },
     { custom_item_id: 12, title: "Museum", address: "2 Lake St", latitude: 41.89, longitude: -87.62, collection_name: "Chicago", item_type: "activity" },
+    { custom_item_id: 13, title: "Milwaukee market", collection_name: "Milwaukee", item_type: "activity" },
   ];
-  const basePlans = { saved_activity_ids: [], saved_lodging_ids: [], saved_items: [], custom_items: customItems, journeys: [], collections: ["Chicago"] };
+  const basePlans = { saved_activity_ids: [], saved_lodging_ids: [], saved_items: [], custom_items: customItems, journeys: [], collections: ["Chicago", "Milwaukee"] };
   await page.addInitScript((cachedUser) => window.localStorage.setItem("travel-map.session-user.v1", JSON.stringify(cachedUser)), user);
   await page.route("http://localhost:5001/**", async (route) => {
     const url = new URL(route.request().url());
@@ -125,7 +172,14 @@ test("plans can calculate, save, map, and schedule a drive", async ({ page }, te
 
   await page.goto("/");
   await page.getByRole("button", { name: "Open plans" }).click();
-  await page.getByTitle('Open "Chicago"').click();
+  const chicago = page.getByRole("region", { name: "Chicago", exact: true });
+  const milwaukee = page.getByRole("region", { name: "Milwaukee", exact: true });
+  await expect(chicago.getByText("Museum", { exact: true })).toBeVisible();
+  await expect(milwaukee.getByText("Milwaukee market", { exact: true })).toBeVisible();
+  await expect(chicago.getByText("Milwaukee market", { exact: true })).toHaveCount(0);
+  await milwaukee.getByRole("button", { name: "Collapse Milwaukee" }).click();
+  await expect(milwaukee.getByRole("button", { name: "Expand Milwaukee" })).toHaveAttribute("aria-expanded", "false");
+  await chicago.getByTitle('Open "Chicago"').click();
   await page.getByRole("button", { name: "Add travel" }).click();
   await page.getByRole("radio", { name: "Drive" }).click();
   await page.getByRole("group", { name: "From" }).getByRole("button", { name: "Hotel", exact: true }).click();
@@ -243,4 +297,66 @@ test("travel added after the itinerary was opened is placed on its date", async 
   await expect(page.getByText(/Placed Harbor → Island on its booked dates/)).toBeVisible();
   // The ferry is after the old window, so the window stretches to include it.
   await expect.poll(() => saved?.items[0]).toMatchObject({ source_type: "journey", day_date: "2026-09-07" });
+});
+
+test("plans keep long content within the drawer at phone and desktop widths", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith("desktop"), "Explicit viewport coverage");
+  const user = { user_id: 1, name: "Test Traveler", verified: true, completed_onboarding_tours: ["welcome", "map", "explore", "owner-filter", "plans", "profile", "friends", "add-trip"] };
+  const longText = "LongUnbrokenText".repeat(12);
+  const activityTitle = `Activity ${longText}`;
+  const stayTitle = `Stay ${longText}`;
+  const travelTitle = `Departure ${longText}`;
+  const plans = {
+    saved_activity_ids: [], saved_lodging_ids: [], saved_items: [],
+    collections: ["Weekend away"],
+    custom_items: [
+      { custom_item_id: 1, latitude: 41.88, longitude: -87.63, title: activityTitle, description: longText, address: longText, collection_name: "Weekend away", item_type: "activity" },
+      { custom_item_id: 2, title: stayTitle, description: longText, address: longText, collection_name: "Weekend away", item_type: "lodging" },
+    ],
+    journeys: [{
+      journey_id: 3, mode: "train", origin_label: travelTitle, destination_label: "Home",
+      notes: longText, travelers: [longText], collection_name: "Weekend away",
+      link_url: "https://booking.example.com/long-journey",
+    }],
+  };
+  await page.addInitScript((u) => window.localStorage.setItem("travel-map.session-user.v1", JSON.stringify(u)), user);
+  await page.route("http://localhost:5001/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+  await page.route("http://localhost:5001/users/me/plans", (route) => route.fulfill({ json: plans }));
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto("/");
+    if (width < 768) {
+      await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Plans" }).click();
+    } else {
+      await page.getByRole("button", { name: "Open plans" }).click();
+    }
+    const open = page.getByTitle('Open "Weekend away"');
+    await expect(open).toBeVisible();
+    const viewport = page.locator('[data-radix-scroll-area-viewport]:visible').filter({ has: open });
+    expect(await viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await open.click();
+    if (width < 768) {
+      await page.getByRole("button", { name: "Map view", exact: true }).click();
+      await page.getByRole("button", { name: `Activity, ${activityTitle}`, exact: true }).click();
+      await expect(page.locator(".leaflet-popup-content")).toContainText(activityTitle);
+      await page.getByRole("button", { name: "List view" }).click();
+      await expect(page.getByRole("heading", { name: "Weekend away" })).toBeVisible();
+    }
+    for (const title of [activityTitle, stayTitle, travelTitle]) {
+      const card = page.getByText(title, { exact: title !== travelTitle }).first().locator("xpath=ancestor::*[@role='button'][1]");
+      await expect(card).toBeVisible();
+      await card.click();
+      expect(await card.evaluate((el) => {
+        const viewport = el.closest("[data-radix-scroll-area-viewport]");
+        if (!viewport) return Infinity;
+        const bounds = viewport.getBoundingClientRect();
+        const cardBounds = el.getBoundingClientRect();
+        return Math.max(bounds.left - cardBounds.left, cardBounds.right - bounds.right, el.scrollWidth - el.clientWidth, viewport.scrollWidth - viewport.clientWidth);
+      })).toBeLessThanOrEqual(1);
+    }
+    await page.getByRole("button", { name: "Add travel" }).click();
+    const form = page.getByRole("radiogroup", { name: "How are you travelling?" }).locator("..");
+    expect(await form.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
 });

@@ -4,7 +4,7 @@ import { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { MapPin, Loader2 } from "lucide-react";
 import BrandNameButton from "@/components/brand-name-button";
-import { getStoredInviteToken, persistInviteToken } from "@/lib/auth-navigation";
+import { getStoredInviteToken, persistInviteToken, PLAN_EDITOR_INVITE_PATH, sanitizeNextPath } from "@/lib/auth-navigation";
 import { API_BASE_URL, setAuthToken, claimSmsInvite } from "@/lib/api-client";
 import type { User } from "@/lib/api-types";
 import { useAuthStore } from "@/stores/auth-store";
@@ -20,41 +20,10 @@ export default function SignUpPage() {
     );
 }
 
-// --- Password strength ---
-
-interface PasswordStrength {
-    score: 1 | 2 | 3;
-    label: "Weak" | "Fair" | "Strong";
-}
-
-function getPasswordStrength(password: string): PasswordStrength | null {
-    if (!password) return null;
-    const hasLength = password.length >= 8;
-    const hasMixedCase = /[a-z]/.test(password) && /[A-Z]/.test(password);
-    const hasNumberOrSymbol = /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password);
-    const score = (hasLength ? 1 : 0) + (hasMixedCase ? 1 : 0) + (hasNumberOrSymbol ? 1 : 0);
-    if (score <= 1) return { score: 1, label: "Weak" };
-    if (score === 2) return { score: 2, label: "Fair" };
-    return { score: 3, label: "Strong" };
-}
-
-const strengthBarColor: Record<number, string> = {
-    1: "bg-red-400",
-    2: "bg-amber-400",
-    3: "bg-coral",
-};
-const strengthTextColor: Record<number, string> = {
-    1: "text-destructive",
-    2: "text-primary",
-    3: "text-coral",
-};
-
 function SignUpContent() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const setAuthenticatedUser = useAuthStore((state) => state.setAuthenticatedUser);
-    const refreshMyProfile = useAuthStore((state) => state.refreshMyProfile);
-    const setStatus = useAuthStore((state) => state.setStatus);
     const [mode, setMode] = useState<Mode>("signup");
     const [form, setForm] = useState({ name: "", email: "", password: "" });
     const [error, setError] = useState("");
@@ -67,7 +36,7 @@ function SignUpContent() {
     const nextPath = sanitizeNextPath(searchParams.get("next"));
     const inviteToken = (inviteTokenFromQuery || getStoredInviteToken())?.trim() || null;
 
-    const passwordStrength = isSignup ? getPasswordStrength(form.password) : null;
+    const isPlanInvite = nextPath === PLAN_EDITOR_INVITE_PATH;
 
     useEffect(() => {
         if (inviteTokenFromQuery) {
@@ -88,9 +57,10 @@ function SignUpContent() {
         }
         setIsSendingReset(true);
         try {
-            await supabase.auth.resetPasswordForEmail(form.email.trim(), {
+            const { error: resetError } = await supabase.auth.resetPasswordForEmail(form.email.trim(), {
                 redirectTo: `${window.location.origin}/`,
             });
+            if (resetError) throw resetError;
             setResetSent(true);
         } catch {
             setError("Could not send reset email. Please try again.");
@@ -103,14 +73,8 @@ function SignUpContent() {
         // Try Supabase auth first
         const { data: sbData, error: sbError } = await supabase.auth.signInWithPassword({ email, password });
         if (!sbError && sbData.session) {
-            const meResp = await fetch(`${API_BASE_URL}/me`, {
-                headers: { "Authorization": `Bearer ${sbData.session.access_token}` },
-                credentials: "include",
-            });
-            const meData = await meResp.json();
-            if (meResp.ok && meData.user && typeof meData.user.user_id === "number") {
-                return meData.user as User;
-            }
+            const user = await loadSupabaseUser(sbData.session.access_token);
+            if (user) return user;
         }
 
         // Fall back to legacy login (for users not yet migrated to Supabase)
@@ -141,209 +105,144 @@ function SignUpContent() {
         setIsLoading(true);
 
         try {
-            const token = inviteToken;
+            const email = form.email.trim().toLowerCase();
+            const password = form.password;
+            let user: User | null;
 
             if (isSignup) {
-                // 1. Create Supabase auth user
-                const { data: sbSignUp, error: sbSignUpError } = await supabase.auth.signUp({
-                    email: form.email,
-                    password: form.password,
-                });
-                if (sbSignUpError || !sbSignUp.session) {
-                    setError(sbSignUpError?.message || "Could not create account");
+                const name = form.name.trim();
+                if (!name) {
+                    setError("Enter the name you want people to see.");
                     return;
                 }
-
-                // 2. Create travelers profile row in our backend
+                const { data, error: signupError } = await supabase.auth.signUp({ email, password });
+                if (!data.session) {
+                    setError(signupError?.message || "Could not create your account. Please try again.");
+                    return;
+                }
+                const accessToken = data.session.access_token;
                 const response = await fetch(`${API_BASE_URL}/create-user`, {
                     method: "POST",
                     headers: {
                         "Content-Type": "application/json",
-                        "Authorization": `Bearer ${sbSignUp.session.access_token}`,
+                        "Authorization": `Bearer ${accessToken}`,
                     },
                     credentials: "include",
-                    body: JSON.stringify({ name: form.name, email: form.email, password: form.password }),
+                    body: JSON.stringify({ name, email, password }),
                 });
-                const data = await response.json();
                 if (!response.ok) {
-                    // Clean up the Supabase auth user since our DB insert failed
+                    const result = await response.json();
                     await supabase.auth.signOut();
-                    setError(data.error || "Could not create account");
+                    setError(result.error || "Could not create your account.");
                     return;
                 }
-
-                // Do NOT hydrate the Zustand store yet — /setup will call refreshSession.
-                const loggedInUser = await loginWithCredentials(form.email, form.password);
-                if (!loggedInUser) return;
-                if (token) {
-                    try {
-                        await claimSmsInvite(token);
-                        persistInviteToken(null);
-                    } catch {
-                        // Ignore claim failures — user created successfully regardless.
-                    }
+                user = await loadSupabaseUser(accessToken);
+                if (!user) {
+                    setError("Your account was created. Switch to sign in to continue.");
+                    return;
                 }
-                // Set to "loading" so AuthBootstrap doesn't redirect while /setup
-                // initializes its own refreshSession call.
-                setStatus("loading");
-                // Always pass accountType=student so all users get verified access.
-                const setupParams = new URLSearchParams({ accountType: "student", next: nextPath });
-                router.push(`/setup?${setupParams.toString()}`);
-                return;
             } else {
-                const loggedInUser = await loginWithCredentials(form.email, form.password);
-                if (!loggedInUser) return;
-                if (token) {
-                    try {
-                        await claimSmsInvite(token);
-                        persistInviteToken(null);
-                    } catch {
-                        // ignore
-                    }
-                }
-                setAuthenticatedUser(loggedInUser);
-                await refreshMyProfile(loggedInUser.user_id);
+                user = await loginWithCredentials(email, password);
+                if (!user) return;
             }
 
-            router.push(nextPath);
-            router.refresh();
+            if (inviteToken) {
+                try {
+                    await claimSmsInvite(inviteToken);
+                    persistInviteToken(null);
+                } catch {
+                    // Keep the pending friend invitation so it can be retried.
+                }
+            }
+
+            setAuthenticatedUser(user);
+            if (isPlanInvite) {
+                window.location.replace(nextPath);
+                return;
+            }
+            router.replace(nextPath);
         } catch {
-            setError("Could not reach server. Make sure the server is running.");
+            setError("Something went wrong. Please try again.");
         } finally {
             setIsLoading(false);
         }
     }
 
-    const inputBase = "app-field h-12 px-4";
+    const inputClass = "app-field h-11 px-3";
 
-    const collapseStyle = (open: boolean): React.CSSProperties => ({
-        display: "grid",
-        gridTemplateRows: open ? "1fr" : "0fr",
-        opacity: open ? 1 : 0,
-        transition: "grid-template-rows 280ms ease, opacity 280ms ease",
-    });
+    function switchMode() {
+        setMode(isSignup ? "signin" : "signup");
+        setError("");
+        setResetSent(false);
+    }
 
     return (
-        <div className="app-page relative h-screen overflow-y-auto overflow-x-hidden px-6 flex flex-col items-center py-12 md:grid md:grid-rows-2 md:py-0 md:items-stretch">
-
-            {/* TOP HALF */}
-            <div className="flex flex-col items-center w-full md:justify-end md:pb-8">
-                <div className="mb-6 md:mb-10 flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-primary/80 shadow-md shadow-primary/20">
-                        <MapPin className="h-5 w-5 text-white" />
+        <main className="app-page grid h-dvh overflow-y-auto px-5 py-8">
+            <div className="app-surface m-auto w-full max-w-sm rounded-3xl p-6 sm:p-8">
+                <div className="mb-6 flex items-center gap-2.5">
+                    <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                        <MapPin className="size-5" aria-hidden="true" />
                     </div>
-                    <BrandNameButton className="text-2xl text-foreground" />
+                    <BrandNameButton className="text-xl text-foreground" />
                 </div>
 
-                <h1 className="text-5xl font-bold tracking-tight text-foreground sm:text-6xl md:text-7xl text-center">
-                    {isSignup ? (
-                        <>
-                            Your next{" "}
-                            <span className="relative inline-block text-primary">
-                                adventure
-                                <span className="absolute -bottom-1 left-0 right-0 h-px bg-primary/40" />
-                            </span>
-                            .
-                        </>
-                    ) : (
-                        "Welcome back."
-                    )}
+                <h1 className="text-3xl font-semibold tracking-tight">
+                    {isSignup ? "Create your account" : "Welcome back"}
                 </h1>
+                {isPlanInvite && (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                        {isSignup ? "Create an account" : "Sign in"} to join the plan and edit it together.
+                    </p>
+                )}
 
-                <p className="mt-4 text-sm text-muted-foreground/70">
-                    {mode === "signin"
-                        ? "Enter your email and password to continue."
-                        : "Explore trips, stays, and activities."}
-                </p>
-            </div>
-
-            {/* BOTTOM HALF */}
-            <div className="flex flex-col items-center w-full mt-6 pb-8 md:mt-0 md:pb-0 md:justify-start md:pt-8">
-                <form onSubmit={handleSubmit} className="flex w-full max-w-sm flex-col">
-                    {/* Name field */}
-                    <div style={{ ...collapseStyle(isSignup), marginBottom: isSignup ? "1rem" : "0", transition: "grid-template-rows 280ms ease, opacity 280ms ease, margin-bottom 280ms ease" }}>
-                        <div style={{ overflow: "hidden" }}>
-                            <input name="name" type="text" autoComplete="name" required={isSignup} disabled={!isSignup || isLoading} tabIndex={isSignup ? 0 : -1} value={form.name} onChange={handleChange} placeholder="Full name" className={inputBase} />
-                        </div>
+                <form onSubmit={handleSubmit} className="mt-6 grid gap-4">
+                    {isSignup && (
+                        <label className="grid gap-1.5 text-sm font-medium">
+                            Display name
+                            <input name="name" autoComplete="nickname" required maxLength={100} disabled={isLoading} value={form.name} onChange={handleChange} className={inputClass} />
+                        </label>
+                    )}
+                    <label className="grid gap-1.5 text-sm font-medium">
+                        Email
+                        <input name="email" type="email" autoComplete="email" required disabled={isLoading} value={form.email} onChange={handleChange} className={inputClass} />
+                    </label>
+                    <div className="grid gap-1.5 text-sm font-medium">
+                        <label htmlFor="password">Password</label>
+                        <input id="password" name="password" type="password" autoComplete={isSignup ? "new-password" : "current-password"} required minLength={isSignup ? 8 : undefined} aria-describedby={isSignup ? "password-hint" : undefined} disabled={isLoading} value={form.password} onChange={handleChange} className={inputClass} />
+                        {isSignup && <p id="password-hint" className="text-xs font-normal text-muted-foreground">At least 8 characters</p>}
                     </div>
 
-                    {/* Email */}
-                    <div className="mb-4">
-                        <input name="email" type="email" autoComplete="email" required disabled={isLoading} value={form.email} onChange={handleChange} placeholder="Email" className={inputBase} />
-                    </div>
+                    {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+                    {resetSent && <p role="status" className="text-sm text-muted-foreground">Check your email for a password reset link.</p>}
 
-                    {/* Password + strength indicator */}
-                    <div className="mb-4 flex flex-col gap-1.5">
-                        <input name="password" type="password" autoComplete={isSignup ? "new-password" : "current-password"} required disabled={isLoading} value={form.password} onChange={handleChange} placeholder="Password" className={inputBase} />
-                        <div style={collapseStyle(isSignup && !!passwordStrength)}>
-                            <div style={{ overflow: "hidden", paddingTop: "2px" }}>
-                                {passwordStrength && (
-                                    <div className="flex items-center gap-2 px-1">
-                                        <div className="flex flex-1 gap-1">
-                                            {([1, 2, 3] as const).map((level) => (
-                                                <div key={level} className={`h-1 flex-1 rounded-full transition-colors duration-300 ${passwordStrength.score >= level ? strengthBarColor[passwordStrength.score] : "bg-stone-200"}`} />
-                                            ))}
-                                        </div>
-                                        <span className={`text-xs font-medium ${strengthTextColor[passwordStrength.score]}`}>{passwordStrength.label}</span>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Error — prominent banner */}
-                    <div style={{ ...collapseStyle(!!error), marginBottom: error ? "0.75rem" : "0", transition: "grid-template-rows 200ms ease, opacity 200ms ease, margin-bottom 200ms ease" }}>
-                        <div style={{ overflow: "hidden" }}>
-                            <p className="rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
-                        </div>
-                    </div>
-
-                    {/* Reset success */}
-                    <div style={{ ...collapseStyle(resetSent), marginBottom: resetSent ? "0.75rem" : "0", transition: "grid-template-rows 200ms ease, opacity 200ms ease, margin-bottom 200ms ease" }}>
-                        <div style={{ overflow: "hidden" }}>
-                            <p className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">Reset link sent — check your email.</p>
-                        </div>
-                    </div>
-
-                    <button type="submit" disabled={isLoading} className="flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-primary to-primary/90 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-primary/20 transition-all duration-200 hover:shadow-lg hover:shadow-primary/25 hover:scale-[1.01] active:scale-[0.98] disabled:opacity-60">
-                        {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                        {isLoading ? "Please wait…" : isSignup ? "Get started" : "Sign in"}
+                    <button type="submit" disabled={isLoading} className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60">
+                        {isLoading && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                        {isLoading ? "Please wait…" : isSignup ? "Create account" : "Sign in"}
                     </button>
-
-                    {/* Forgot password — only visible in signin mode */}
-                    <div style={collapseStyle(!isSignup)} className="text-center">
-                        <div style={{ overflow: "hidden", paddingTop: "10px" }}>
-                            <button type="button" disabled={isSendingReset || isLoading} onClick={handleForgotPassword} className="text-xs text-muted-foreground/70 hover:text-primary transition-colors disabled:opacity-50">
-                                {isSendingReset ? "Sending…" : "Forgot password?"}
-                            </button>
-                        </div>
-                    </div>
+                    {!isSignup && (
+                        <button type="button" disabled={isSendingReset || isLoading} onClick={handleForgotPassword} className="justify-self-center text-sm text-muted-foreground hover:underline disabled:opacity-50">
+                            {isSendingReset ? "Sending…" : "Forgot password?"}
+                        </button>
+                    )}
                 </form>
 
-                <p className="mt-6 text-sm text-muted-foreground/70">
-                    {isSignup ? (
-                        <>
-                            Already have an account?{" "}
-                            <button type="button" onClick={() => { setMode("signin"); setError(""); setResetSent(false); }} className="text-primary hover:underline underline-offset-4">
-                                Sign in
-                            </button>
-                        </>
-                    ) : (
-                        <>
-                            New here?{" "}
-                            <button type="button" onClick={() => { setMode("signup"); setError(""); setResetSent(false); }} className="text-primary hover:underline underline-offset-4">
-                                Create an account
-                            </button>
-                        </>
-                    )}
+                <p className="mt-5 text-center text-sm text-muted-foreground">
+                    {isSignup ? "Already have an account?" : "New to Travela?"}{" "}
+                    <button type="button" disabled={isLoading || isSendingReset} onClick={switchMode} className="font-medium text-primary hover:underline">
+                        {isSignup ? "Sign in" : "Create an account"}
+                    </button>
                 </p>
             </div>
-        </div>
+        </main>
     );
 }
 
-function sanitizeNextPath(rawPath: string | null): string {
-    if (!rawPath) return "/";
-    if (!rawPath.startsWith("/") || rawPath.startsWith("//")) return "/";
-    return rawPath;
+async function loadSupabaseUser(token: string): Promise<User | null> {
+    const response = await fetch(`${API_BASE_URL}/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: "include",
+    });
+    if (!response.ok) return null;
+    const { user } = await response.json();
+    return typeof user?.user_id === "number" ? user as User : null;
 }

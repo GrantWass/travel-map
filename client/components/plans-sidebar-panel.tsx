@@ -1,11 +1,12 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   BedDouble,
+  Check,
   ChevronDown,
   ChevronRight,
   ClipboardCopy,
@@ -32,12 +33,13 @@ import StopItemCard, {
 } from "@/components/stop-item-card";
 import { JourneyCard, JourneyForm, type PlanPlace } from "@/components/journey-form";
 import { INPUT_CLASS, TEXTAREA_CLASS } from "@/lib/ui-constants";
-import { createPlanShare, getPlanShare, revokePlanShare, uploadImage, type CustomPlanItem, type PlanCollectionDetail, type PlanJourney, type PlanJourneyPayload } from "@/lib/api-client";
+import { createPlanShare, getPlanShare, revokePlanShare, getPlanEditors, getFriendships, updatePlanEditor, updatePlanEditorInvite, uploadImage, type PlanEditor, type SharedPlanCollection, type CustomPlanItem, type PlanCollectionDetail, type PlanJourney, type PlanJourneyPayload } from "@/lib/api-client";
+import { PLAN_EDITOR_INVITE_PATH } from "@/lib/auth-navigation";
 import { looksLikeLink, unfurlLink } from "@/lib/link-unfurl";
 import { formatShortDate, journeyCopyLine, journeyDurationMinutes, journeyModeMeta, journeySummary, journeyTitle, normalizeClockTime, sortJourneys } from "@/lib/journeys";
-import { shareOrCopyUrl } from "@/lib/utils";
 import type { PlaceOption } from "@/lib/client-types";
 import type { SavedActivityEntry, SavedLodgingEntry } from "@/lib/client-types";
+import { useAuthStore } from "@/stores/auth-store";
 import { ALL_PLANS_COLLECTION_SCOPE } from "@/stores/trip-map-store";
 
 function normalizeLink(value: string | undefined): string | undefined {
@@ -75,7 +77,10 @@ interface PlansSidebarPanelProps {
   journeys: PlanJourney[];
   collections: string[];
   collectionDetails?: PlanCollectionDetail[];
-  selectedCollection: string | null;
+  sharedPlan?: SharedPlanCollection;
+  sharedCollections: SharedPlanCollection[];
+  onOpenSharedPlan: (plan: SharedPlanCollection) => void;
+  onCloseSharedPlan: () => void;
   onClose: () => void;
   onOpenTrip: (tripId: number) => void;
   onToggleSavedActivity: (activityId: number) => void;
@@ -92,6 +97,7 @@ interface PlansSidebarPanelProps {
   onUpdateJourney: (journeyId: number, patch: PlanJourneyPayload) => void;
   onDeleteJourney: (journeyId: number) => void;
   onUpdateCollectionDates: (name: string, startDate: string | null, endDate: string | null) => void;
+  onShowMap: () => void;
   onSelectCollection: (name: string | null) => void;
 }
 
@@ -114,30 +120,225 @@ function MoveMenu({ collections, currentCollection, onMove }: MoveMenuProps) {
         onClick={() => setShowMenu((v) => !v)}
         className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-all duration-200 hover:bg-secondary hover:shadow-xs"
         title="Move to plan"
+        aria-expanded={showMenu}
       >
         <FolderOpen className="h-3.5 w-3.5" />
       </button>
       {showMenu && (
-        <div className="absolute right-0 top-8 z-10 min-w-[140px] rounded-lg border border-border bg-card py-1 shadow-lg">
-          <button
-            type="button"
-            onClick={() => { onMove(null); setShowMenu(false); }}
-            className={`flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-secondary ${!currentCollection ? "font-semibold text-foreground" : "text-muted-foreground"}`}
-          >
-            No plan
-          </button>
-          {collections.map((col) => (
-            <button
-              key={col}
-              type="button"
-              onClick={() => { onMove(col); setShowMenu(false); }}
-              className={`flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-secondary ${currentCollection === col ? "font-semibold text-foreground" : "text-muted-foreground"}`}
-            >
-              {col}
-            </button>
-          ))}
+        <div className="absolute right-0 top-8 z-10 w-44 max-w-[calc(100vw-3rem)] rounded-lg border border-border bg-card p-1 shadow-lg">
+          <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">Move to plan</p>
+          {[null, ...collections].map((name) => {
+            const isCurrent = name === currentCollection;
+            return (
+              <button
+                key={name ?? ""}
+                type="button"
+                aria-current={isCurrent ? "true" : undefined}
+                onClick={() => { onMove(name); setShowMenu(false); }}
+                className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary ${isCurrent ? "bg-primary/10 font-semibold text-foreground" : "text-muted-foreground"}`}
+              >
+                <span className="min-w-0 truncate">{name ?? "No plan"}</span>
+                {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
+              </button>
+            );
+          })}
         </div>
       )}
+    </div>
+  );
+}
+
+function PlanEditors({ collectionName }: { collectionName: string }) {
+  const [editors, setEditors] = useState<PlanEditor[] | null>(null);
+  const [friends, setFriends] = useState<PlanEditor[]>([]);
+  const [friendId, setFriendId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    setBusy(true);
+    setError(null);
+    try {
+      const [{ editors }, { accepted }] = await Promise.all([
+        getPlanEditors(collectionName),
+        getFriendships(),
+      ]);
+      const userId = useAuthStore.getState().user?.user_id;
+      setFriends(accepted.map((friendship) => friendship.requester_id === userId
+        ? { user_id: friendship.addressee_id, name: friendship.addressee_name ?? null }
+        : { user_id: friendship.requester_id, name: friendship.requester_name ?? null }));
+      setEditors(editors);
+    } catch {
+      setError("Couldn't load plan editors. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(userId: number, method: "POST" | "DELETE") {
+    setBusy(true);
+    setError(null);
+    try {
+      const { editors } = await updatePlanEditor(collectionName, userId, method);
+      setEditors(editors);
+      setFriendId("");
+    } catch {
+      setError("Couldn't update plan editors. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const available = friends.filter((friend) => !editors?.some((editor) => editor.user_id === friend.user_id));
+
+  return (
+    <div className="mt-2 space-y-2 border-t border-border px-1 pt-2">
+      {editors === null ? (
+        <button type="button" disabled={busy} onClick={() => void load()} className="w-full rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-secondary">
+          {busy ? "Loading editors…" : "Manage editors"}
+        </button>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground">Friends you add can edit this plan from their Plans tab.</p>
+          {editors.map((editor) => (
+            <div key={editor.user_id} className="flex items-center justify-between gap-2 text-xs">
+              <span>{editor.name || "Unnamed traveler"}</span>
+              <button type="button" disabled={busy} onClick={() => void save(editor.user_id, "DELETE")} aria-label={`Remove ${editor.name || "traveler"} as editor`} className="rounded-md px-2 py-1 text-destructive hover:bg-destructive/10">
+                Remove
+              </button>
+            </div>
+          ))}
+          {available.length > 0 ? (
+            <div className="flex gap-1">
+              <select aria-label="Friend to add" value={friendId} onChange={(event) => setFriendId(event.target.value)} className="min-w-0 flex-1 rounded-md border border-border bg-background px-1 text-xs">
+                <option value="">Choose a friend</option>
+                {available.map((friend) => <option key={friend.user_id} value={friend.user_id}>{friend.name || "Unnamed traveler"}</option>)}
+              </select>
+              <button type="button" disabled={!friendId || busy} onClick={() => void save(Number(friendId), "POST")} className="rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground disabled:opacity-50">Add editor</button>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">{friends.length ? "All your friends already have access." : "Add a friend first to share editing access."}</p>
+          )}
+        </>
+      )}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+function PlanEditorInvite({ collectionName }: { collectionName: string }) {
+  const [pending, setPending] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const linkInput = useRef<HTMLInputElement>(null);
+  const ownerId = useAuthStore((state) => state.user?.user_id);
+  const storageKey = `travel-map.editor-invite:${ownerId}:${collectionName}`;
+
+  useEffect(() => {
+    if (token) linkInput.current?.scrollIntoView({ block: "nearest" });
+  }, [token]);
+
+  async function updateInvite(action: "create" | "replace" | "cancel") {
+    setBusy(true);
+    setNotice(null);
+    try {
+      if (action === "cancel") {
+        await updatePlanEditorInvite(collectionName, { cancel: true });
+        rememberInvite(null);
+        setPending(false);
+        setToken(null);
+        setNotice("Invite canceled.");
+      } else {
+        const bytes = window.crypto.getRandomValues(new Uint8Array(32));
+        const inviteToken = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+        const previousToken = readInvite();
+        const invite = await updatePlanEditorInvite(collectionName, {
+          token: inviteToken,
+          previous_token: previousToken ?? undefined,
+          replace: action === "replace",
+        });
+        const linkToken = invite.created ? inviteToken : invite.reusable ? previousToken : null;
+        rememberInvite(linkToken);
+        setPending(invite.pending);
+        setToken(linkToken);
+      }
+    } catch {
+      setNotice("Couldn't update the invite. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function readInvite() {
+    try {
+      const saved = window.sessionStorage.getItem(storageKey);
+      return saved && /^[A-Za-z0-9_-]{43}$/.test(saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function rememberInvite(value: string | null) {
+    try {
+      if (value) window.sessionStorage.setItem(storageKey, value);
+      else window.sessionStorage.removeItem(storageKey);
+    } catch {
+      // The invite remains available in this menu when browser storage is unavailable.
+    }
+  }
+
+  const inviteUrl = token ? `${window.location.origin}${PLAN_EDITOR_INVITE_PATH}#${token}` : "";
+  async function copyInvite() {
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setNotice("Invite link copied.");
+    } catch {
+      setNotice("Select the invite link above to copy it.");
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-2 border-t border-border px-1 pt-2">
+      <p className="px-1 text-sm font-semibold">Invite to edit</p>
+      <p className="px-1 text-xs text-muted-foreground">
+        Send this link to one person. After signing in and joining, they can edit the plan from their Plans tab.
+        The link expires after seven days.
+      </p>
+      {token ? (
+        <>
+          <input
+            ref={linkInput}
+            aria-label="Editor invite link"
+            className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+            readOnly
+            value={inviteUrl}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <button type="button" onClick={() => void copyInvite()} className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-secondary">
+            Copy invite link
+          </button>
+        </>
+      ) : pending ? (
+        <>
+          <p className="text-xs text-muted-foreground">
+            A pending invite was created elsewhere. Replacing it disables the previous link.
+          </p>
+          <button type="button" disabled={busy} onClick={() => void updateInvite("replace")} className="rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
+            Replace invite link
+          </button>
+        </>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => void updateInvite("create")} className="rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
+          Invite via link
+        </button>
+      )}
+      {pending && (
+        <button type="button" disabled={busy} onClick={() => void updateInvite("cancel")} className="ml-1 rounded-md px-2 py-1 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50">
+          Cancel invite
+        </button>
+      )}
+      {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
     </div>
   );
 }
@@ -155,6 +356,8 @@ function ShareMenu({ collectionName, variant = "full", onError }: ShareMenuProps
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
+  const shareUrl = token ? `${window.location.origin}/shared-plan/${token}` : "";
+
   async function toggle() {
     if (open) {
       setOpen(false);
@@ -167,23 +370,25 @@ function ShareMenu({ collectionName, variant = "full", onError }: ShareMenuProps
       const { share_token } = await getPlanShare(collectionName);
       setToken(share_token);
     } catch {
+      setToken(null);
       onError("Couldn't load the share link for this plan.");
-      setOpen(false);
     } finally {
       setBusy(false);
     }
   }
 
   async function copyLink() {
+    setStatus(null);
     setBusy(true);
     try {
       const shareToken = token ?? (await createPlanShare(collectionName)).share_token;
       setToken(shareToken);
-      const result = await shareOrCopyUrl(
-        `${window.location.origin}/shared-plan/${shareToken}`,
-        collectionName ? `${collectionName} — travel plans` : "My travel plans",
-      );
-      setStatus(result === "copied" ? "Link copied" : "Link ready to share");
+      try {
+        await navigator.clipboard.writeText(`${window.location.origin}/shared-plan/${shareToken}`);
+        setStatus("Link copied");
+      } catch {
+        setStatus("Select the link above to copy it.");
+      }
     } catch {
       onError("Couldn't create a share link. Try again.");
     } finally {
@@ -213,7 +418,6 @@ function ShareMenu({ collectionName, variant = "full", onError }: ShareMenuProps
           ? "flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition-all duration-200 hover:bg-secondary hover:shadow-xs hover:text-foreground"
           : "flex h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 text-xs font-medium text-foreground transition-all duration-200 hover:bg-secondary hover:shadow-sm"}
         aria-label={collectionName ? `Share "${collectionName}"` : "Share all plans"}
-        aria-haspopup="menu"
         aria-expanded={open}
         title={collectionName ? `Share "${collectionName}"` : "Share all plans"}
       >
@@ -221,20 +425,19 @@ function ShareMenu({ collectionName, variant = "full", onError }: ShareMenuProps
         {variant === "full" && "Share"}
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-10 z-20 w-60 rounded-xl border border-border bg-card p-2 shadow-lg">
-          {token ? (
-            <>
-              <p className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Anyone with this link can view
-              </p>
-              <p className="truncate px-1 pb-2 text-[11px] text-muted-foreground" title={token}>
-                /shared-plan/{token}
-              </p>
-            </>
-          ) : (
-            <p className="px-1 pb-2 text-[11px] text-muted-foreground">
-              {busy ? "Checking link…" : "This plan isn't shared yet."}
-            </p>
+        <div className="absolute right-0 top-10 z-20 max-h-[60dvh] w-60 overflow-y-auto rounded-xl border border-border bg-card p-2 shadow-lg">
+          <p className="px-1 pb-1 text-sm font-semibold">Share view-only</p>
+          <p className="px-1 pb-2 text-xs text-muted-foreground">
+            Anyone with the link can view {collectionName ? "this plan" : "your plans"} without signing in.
+          </p>
+          {token && (
+            <input
+              aria-label="View-only share link"
+              className="mb-1 w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+              readOnly
+              value={shareUrl}
+              onFocus={(event) => event.currentTarget.select()}
+            />
           )}
           <button
             type="button"
@@ -243,7 +446,7 @@ function ShareMenu({ collectionName, variant = "full", onError }: ShareMenuProps
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-foreground hover:bg-secondary disabled:opacity-50"
           >
             <ClipboardCopy className="h-3.5 w-3.5" />
-            {token ? "Copy link" : "Create link"}
+            {busy ? "Working…" : token ? "Copy view-only link" : "Create view-only link"}
           </button>
           {token && (
             <button
@@ -257,6 +460,12 @@ function ShareMenu({ collectionName, variant = "full", onError }: ShareMenuProps
             </button>
           )}
           {status && <p role="status" className="px-2 pt-1 text-[11px] text-muted-foreground">{status}</p>}
+          {collectionName && (
+            <>
+              <PlanEditorInvite collectionName={collectionName} />
+              <PlanEditors collectionName={collectionName} />
+            </>
+          )}
         </div>
       )}
     </div>
@@ -417,7 +626,7 @@ function StopForm({ defaultType, initial, targetCollectionLabel, onSubmit, onCan
         placeholder="Notes (optional)"
         className={`${TEXTAREA_CLASS} w-full`}
       />
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         {targetCollectionLabel ? (
           <p className="text-xs text-muted-foreground">Saving to “{targetCollectionLabel}”</p>
         ) : (
@@ -452,7 +661,7 @@ interface CustomStopCardProps {
   onToggleExpanded: () => void;
   onSave: (patch: CustomItemPayload) => void;
   onDelete: () => void;
-  onMove: (collectionName: string | null) => void;
+  onMove?: (collectionName: string | null) => void;
 }
 
 /** Trip-style card for a user-authored plan item, expandable with edit/move/delete actions. */
@@ -504,7 +713,7 @@ function CustomStopCard({ item, collections, isExpanded, onToggleExpanded, onSav
             Edit
           </button>
           <div className="ml-auto flex items-center gap-1">
-            <MoveMenu collections={collections} currentCollection={item.collection_name} onMove={onMove} />
+            {onMove && <MoveMenu collections={collections} currentCollection={item.collection_name} onMove={onMove} />}
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
@@ -535,13 +744,13 @@ interface SavedStopActionsProps {
   currentCollection: string | null;
   onOpenTrip: () => void;
   onRemove: () => void;
-  onMove: (collectionName: string | null) => void;
+  onMove?: (collectionName: string | null) => void;
 }
 
 function SavedStopActions({ entry, collections, currentCollection, onOpenTrip, onRemove, onMove }: SavedStopActionsProps) {
   return (
     <>
-      <span className="truncate text-xs text-muted-foreground">From “{entry.tripTitle}”</span>
+      <span className="min-w-0 truncate text-xs text-muted-foreground">From “{entry.tripTitle}”</span>
       <div className="ml-auto flex flex-shrink-0 items-center gap-1">
         <button
           type="button"
@@ -551,7 +760,7 @@ function SavedStopActions({ entry, collections, currentCollection, onOpenTrip, o
           View trip
           <ArrowRight className="h-3 w-3" />
         </button>
-        <MoveMenu collections={collections} currentCollection={currentCollection} onMove={onMove} />
+        {onMove && <MoveMenu collections={collections} currentCollection={currentCollection} onMove={onMove} />}
         <button
           type="button"
           onClick={onRemove}
@@ -574,7 +783,10 @@ export default function PlansSidebarPanel({
   journeys,
   collections,
   collectionDetails,
-  selectedCollection,
+  sharedPlan,
+  sharedCollections,
+  onOpenSharedPlan,
+  onCloseSharedPlan,
   onClose,
   onOpenTrip,
   onToggleSavedActivity,
@@ -591,6 +803,7 @@ export default function PlansSidebarPanel({
   onUpdateJourney,
   onDeleteJourney,
   onUpdateCollectionDates,
+  onShowMap,
   onSelectCollection,
 }: PlansSidebarPanelProps) {
   const [newCollectionName, setNewCollectionName] = useState("");
@@ -736,7 +949,7 @@ export default function PlansSidebarPanel({
             currentCollection={entry.collectionName}
             onOpenTrip={() => onOpenTrip(entry.tripId)}
             onRemove={() => (isActivity ? onToggleSavedActivity(id) : onToggleSavedLodging(id))}
-            onMove={(col) => (isActivity ? onMoveActivity(id, col) : onMoveLodging(id, col))}
+            onMove={sharedPlan ? undefined : (col) => (isActivity ? onMoveActivity(id, col) : onMoveLodging(id, col))}
           />
         }
       />
@@ -754,7 +967,7 @@ export default function PlansSidebarPanel({
         onToggleExpanded={() => toggleExpanded(itemKey)}
         onSave={(patch) => onUpdateCustomItem(item.custom_item_id, patch)}
         onDelete={() => onDeleteCustomItem(item.custom_item_id)}
-        onMove={(col) => onMoveCustomItem(item.custom_item_id, col)}
+        onMove={sharedPlan ? undefined : (col) => onMoveCustomItem(item.custom_item_id, col)}
       />
     );
   }
@@ -771,7 +984,7 @@ export default function PlansSidebarPanel({
         onToggleExpanded={() => toggleExpanded(itemKey)}
         onSave={(patch) => onUpdateJourney(journey.journey_id, patch)}
         onDelete={() => onDeleteJourney(journey.journey_id)}
-        moveMenu={<MoveMenu collections={allCollectionNames} currentCollection={journey.collection_name} onMove={(col) => onUpdateJourney(journey.journey_id, { collection_name: col })} />}
+        moveMenu={!sharedPlan && <MoveMenu collections={allCollectionNames} currentCollection={journey.collection_name} onMove={(col) => onUpdateJourney(journey.journey_id, { collection_name: col })} />}
       />
     );
   }
@@ -888,19 +1101,22 @@ export default function PlansSidebarPanel({
     ];
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-14 flex-shrink-0 items-center justify-between border-b border-border/40 px-4">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-14 flex-shrink-0 items-center justify-between gap-2 py-2 border-b border-border/40 px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => openPlan(null)}
+              onClick={() => sharedPlan ? onCloseSharedPlan() : openPlan(null)}
               className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-muted-foreground transition-all duration-200 hover:bg-secondary hover:shadow-sm hover:text-foreground"
               aria-label="Back to all plans"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
             <div className="flex min-w-0 flex-col">
-              <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{name}</h2>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{name}</h2>
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -916,26 +1132,30 @@ export default function PlansSidebarPanel({
             </div>
           </div>
           <div className="flex flex-shrink-0 items-center gap-1">
-            <PlanItinerary collectionName={name} sources={itinerarySources} defaultStartDate={detail?.start_date} defaultEndDate={detail?.end_date} />
+            <PlanItinerary key={name} collectionName={name} sharedCollectionId={sharedPlan?.collection_id} sources={itinerarySources} defaultStartDate={detail?.start_date} defaultEndDate={detail?.end_date} />
             <button
               type="button"
               onClick={() => onSelectCollection(name)}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              className="hidden h-8 w-8 items-center justify-center rounded-full bg-secondary/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground md:flex"
               aria-label="Center plan on map"
               title="Center plan on map"
             >
               <MapPin className="h-4 w-4" />
             </button>
-            <ShareMenu collectionName={name} variant="icon" onError={setActionError} />
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteCollectionName(name)}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive"
-              aria-label={`Delete plan "${name}"`}
-              title="Delete plan"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {!sharedPlan && (
+              <>
+                <ShareMenu key={name} collectionName={name} onError={setActionError} />
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteCollectionName(name)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive"
+                  aria-label={`Delete plan "${name}"`}
+                  title="Delete plan"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -954,10 +1174,10 @@ export default function PlansSidebarPanel({
 
         {renderAddBar(name)}
         {renderBanners()}
-        {renderAddForm(name)}
 
-        <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0">
-          <div className="flex w-full min-w-0 max-w-full flex-col gap-5 overflow-x-hidden p-4">
+        <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
+          {renderAddForm(name)}
+          <div className="flex w-full min-w-0 max-w-full flex-col gap-5 p-4">
             {items.count === 0 && !adding ? (
               <div className="rounded-2xl border border-dashed border-primary/20 bg-primary/5 p-4">
                 <p className="text-sm font-semibold text-foreground">This plan is empty</p>
@@ -979,6 +1199,8 @@ export default function PlansSidebarPanel({
     const { count } = itemsIn(name);
     const collectionKey = name ?? "";
     const collapsed = collapsedCollectionKeys.has(collectionKey);
+    const expanded = !collapsed && count > 0;
+    const label = name ?? "Unsorted";
     const toggleCollapsed = () =>
       setCollapsedCollectionKeys((current) => {
         const next = new Set(current);
@@ -988,10 +1210,10 @@ export default function PlansSidebarPanel({
       });
 
     return (
-      <div key={collectionKey} className="flex flex-col gap-1">
-        <div className="flex items-center gap-1.5">
-          <button type="button" onClick={toggleCollapsed} className="flex items-center py-0.5 pl-0.5 text-left" aria-label={collapsed ? "Expand" : "Collapse"} disabled={count === 0}>
-            {collapsed || count === 0 ? <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" /> : <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />}
+      <section key={collectionKey} aria-label={label} className={`min-w-0 max-w-full rounded-xl border ${expanded ? "border-primary/20" : "border-border/60"}`}>
+        <div className={`flex items-center gap-1.5 rounded-xl px-2 py-1.5 ${expanded ? "rounded-b-none border-b border-primary/15 bg-primary/5" : "bg-secondary/30"}`}>
+          <button type="button" onClick={toggleCollapsed} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-secondary disabled:opacity-40" aria-label={`${expanded ? "Collapse" : "Expand"} ${label}`} aria-expanded={expanded} disabled={count === 0}>
+            {!expanded ? <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" /> : <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />}
           </button>
           {name ? (
             <button
@@ -1001,7 +1223,7 @@ export default function PlansSidebarPanel({
               title={`Open "${name}"`}
             >
               <FolderOpen className="h-3.5 w-3.5 flex-shrink-0 text-coral transition-transform group-hover:scale-110" />
-              <p className="truncate text-xs font-medium uppercase tracking-widest text-muted-foreground group-hover:text-foreground">
+              <p className="truncate text-sm font-semibold text-foreground">
                 {name} ({count})
               </p>
               <ChevronRight className="ml-auto h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
@@ -1011,13 +1233,13 @@ export default function PlansSidebarPanel({
           )}
           {name && <ShareMenu collectionName={name} variant="icon" onError={setActionError} />}
         </div>
-        {!collapsed && count > 0 && <div className="flex flex-col gap-5 pt-2 pl-1">{renderSections(name)}</div>}
-      </div>
+        {expanded && <div className="flex min-w-0 flex-col gap-4 p-3">{renderSections(name)}</div>}
+      </section>
     );
   }
 
   return (
-    <div className="flex h-full w-full flex-col border-r border-border/50 bg-card">
+    <div className="flex h-full w-full min-w-0 flex-col [overflow-wrap:anywhere] border-r border-border/50 bg-card">
       <ConfirmDialog
         open={confirmDeleteCollectionName !== null}
         title="Delete plan?"
@@ -1029,11 +1251,14 @@ export default function PlansSidebarPanel({
         }}
         onCancel={() => setConfirmDeleteCollectionName(null)}
       />
-      {openCollection !== null ? (
+      <button type="button" onClick={onShowMap} className="mx-4 my-2 flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-secondary text-sm font-semibold md:hidden">
+        <MapPin className="h-4 w-4" /> Map view
+      </button>
+      {sharedPlan ? renderCollectionDetail(sharedPlan.name) : openCollection !== null ? (
         renderCollectionDetail(openCollection)
       ) : (
         <>
-          <div className="flex h-16 flex-shrink-0 items-center justify-between border-b border-border/40 px-5">
+          <div className="flex min-h-16 flex-shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/40 px-4 py-2">
             <div className="flex items-center gap-2">
               <Notebook className="h-4 w-4 text-primary" />
               <h2 className="text-sm font-semibold tracking-tight text-foreground">Plans</h2>
@@ -1097,9 +1322,29 @@ export default function PlansSidebarPanel({
 
           {renderBanners()}
 
-          <ScrollArea className="min-h-0 flex-1">
+          <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
             <div className="flex flex-col gap-5 p-5">
-              {totalCount === 0 && allCollectionNames.length === 0 ? (
+              {sharedCollections.length > 0 && (
+                <section className="space-y-2" aria-label="Shared with you">
+                  <h3 className="text-xs font-semibold text-muted-foreground">Shared with you</h3>
+                  {sharedCollections.map((plan) => (
+                    <button
+                      key={plan.collection_id}
+                      type="button"
+                      onClick={() => onOpenSharedPlan(plan)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-secondary"
+                    >
+                      <FolderOpen className="h-4 w-4 shrink-0 text-primary" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{plan.name}</span>
+                        {plan.owner_name && <span className="block truncate text-xs text-muted-foreground">{plan.owner_name}</span>}
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  ))}
+                </section>
+              )}
+              {totalCount === 0 && allCollectionNames.length === 0 && sharedCollections.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-primary/20 bg-primary/5 p-4">
                   <p className="text-sm font-semibold text-foreground">Start your first plan</p>
                   <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">

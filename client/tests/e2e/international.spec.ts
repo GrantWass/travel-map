@@ -66,12 +66,33 @@ test("first visit stays in the US; a date-line session loads both hemispheres", 
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
 });
 
+const stop = (source_id: number, title: string, address: string, description: string | null = null) => ({ source_type: "custom", source_id, title, address, description, latitude: 13.74, longitude: 100.49, cost: null, thumbnail_url: null, link_url: null });
+const item = (id: number, day: string, title: string, start: string | null, end: string | null, extra = {}) => ({ plan_itinerary_item_id: id, position: id, day_date: day, end_day_date: day, title, schedule_type: "time", start_time: start, end_time: end, source_type: null, source_id: null, ...extra });
+const thailandPlan = {
+  owner_name: "Test Traveler", scope: "Thailand", groups: [{
+    name: "Thailand",
+    activities: [stop(1, "Wat Pho", "Chiang Mai, Thailand"), stop(2, "Wat Pho", "Sanam Chai Road, Bangkok, Thailand", "Bring a scarf")],
+    lodgings: [stop(3, "Riverside Hotel", "Khlong San, Bangkok, Thailand")],
+    journeys: [{ journey_id: 9, collection_name: "Thailand", mode: "train", origin_label: "Bangkok", destination_label: "Chiang Mai", operator: "State Railway", service_number: "9", depart_date: "2027-03-02", depart_time: "18:40", outbound_legs: [], return_legs: [], travelers: [], notes: "Lower berths", link_url: null, price: null, duration_seconds: null, distance_meters: null }],
+    itinerary: { start_date: "2027-03-02", end_date: "2027-03-13", items: [
+      item(1, "2027-03-02", "Riverside Hotel", null, null, { schedule_type: "night", end_day_date: null, source_type: "custom", source_id: 3 }),
+      item(2, "2027-03-02", "Wat Pho", "10:00:00", "11:30:00", { source_type: "custom", source_id: 2 }),
+      item(3, "2027-03-02", "Bangkok → Chiang Mai", "18:40:00", "07:15:00", { end_day_date: "2027-03-03", source_type: "journey", source_id: 9 }),
+      item(4, "2027-03-05", "Cooking class", "11:00:00", "14:00:00"),
+      item(5, "2027-03-12", "Farewell dinner", "19:00:00", "21:00:00"),
+    ] },
+  }],
+};
+
 test.describe("shared date-line plan", () => {
+  // One worker owns the API port for every test that needs a server-rendered plan.
+  test.describe.configure({ mode: "serial" });
   test.skip(({ isMobile }) => isMobile, "The shared server fixture runs once on desktop");
   let server: Server;
   test.beforeAll(async () => {
     server = createServer((_req, res) => {
       res.setHeader("Content-Type", "application/json");
+      if (_req.url?.endsWith("/itinerary-test")) return res.end(JSON.stringify(thailandPlan));
       res.end(JSON.stringify({ owner_name: "Test Traveler", scope: "Pacific journey", groups: [{ name: "Pacific", lodgings: [], activities: [
         { title: "Fiji", address: "Suva, Fiji", latitude: -17, longitude: 179, cost: null, thumbnail_url: null },
         { title: "Samoa", address: "Apia, Samoa", latitude: -14, longitude: -171, cost: null, thumbnail_url: null },
@@ -97,6 +118,32 @@ test.describe("shared date-line plan", () => {
     const src = await map.locator("img.leaflet-tile").first().getAttribute("src");
     expect(Number(src?.match(/voyager\/(\d+)\//)?.[1])).toBeGreaterThanOrEqual(4);
   });
+
+  for (const [name, viewport] of [["desktop", { width: 1280, height: 720 }], ["phone", { width: 390, height: 760 }]] as const) {
+    test(`the read-only itinerary fills a ${name} screen and slides through the days`, async ({ page }, testInfo) => {
+      await page.setViewportSize(viewport);
+      await page.goto("/shared-plan/itinerary-test");
+      await page.getByRole("button", { name: "Open itinerary for Thailand" }).click();
+      const panel = page.getByRole("dialog", { name: "Thailand itinerary" });
+      expect(await panel.boundingBox()).toMatchObject({ x: 0, y: 0, ...viewport });
+      const first = panel.getByRole("region", { name: "Tuesday, March 2" });
+      // Details come from the stop the item points at, not just any stop with that title.
+      await expect(first.getByText("Sanam Chai Road, Bangkok, Thailand")).toBeVisible();
+      await expect(first.getByText("Bring a scarf")).toBeVisible();
+      await expect(first.locator("li").last()).toContainText("Riverside Hotel");
+      await expect(panel.getByRole("region", { name: "Wednesday, March 3" })).toContainText("Until 7:15 AM");
+      await expect(panel.locator("[data-shared-day]")).toHaveCount(12);
+      await page.screenshot({ path: testInfo.outputPath(`shared-${name}.png`) });
+
+      const slider = panel.getByRole("slider", { name: "Days in view" });
+      await slider.press("End");
+      await expect(panel.getByRole("region", { name: "Saturday, March 13" })).toBeInViewport();
+      await slider.press("Home");
+      await expect(slider).toHaveAttribute("aria-valuenow", "1");
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+    });
+  }
 });
 
 test("a date-line trip keeps its main and detail markers in the fitted viewport", async ({ page }) => {

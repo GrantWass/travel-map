@@ -45,6 +45,7 @@ export default function MobileNavigation(props: MobileNavigationProps) {
             key={id}
             type="button"
             onClick={handlers[id]}
+            data-spotlight={isAdd ? "add-trip" : id === "search" ? "explore" : id === "plans" ? "plans" : undefined}
             aria-current={isActive ? "page" : undefined}
             className={cn(
               "flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",

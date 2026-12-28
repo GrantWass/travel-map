@@ -209,3 +209,11 @@
 .shared-stop-highlight {
   animation: stop-highlight 0.8s ease-out;
 }
+
+@media (any-pointer: coarse) {
+  .plan-stop-marker::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+}

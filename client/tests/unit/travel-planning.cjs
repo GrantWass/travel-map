@@ -19,7 +19,7 @@ require.extensions['.ts'] = (mod, filename) => mod._compile(ts.transpileModule(f
 }).outputText, filename);
 
 const { linkSiteName, parseBookingLink, describeParsedLink } = require('../../lib/booking-link.ts');
-const { placeDatedTravel, layoutLanes, findConflicts } = require('../../lib/itinerary-layout.ts');
+const { placeDatedTravel, layoutLanes, findConflicts, quietOvernightHours, hourScale } = require('../../lib/itinerary-layout.ts');
 
 test('links are labelled by site', () => {
   assert.equal(linkSiteName('https://www.google.com/travel/flights?q=x'), 'Google Flights');
@@ -100,4 +100,22 @@ test('overlapping travel with nobody named is not a conflict; the same named per
   const items = [travel('AUS-BKK', 1, '08:00', '23:00'), travel('DAD-BKK', 2, '18:00', '21:00')];
   assert.equal(findConflicts(items, () => []).length, 0);
   assert.equal(findConflicts(items, () => ['Sam']).length, 1);
+});
+
+test('overnight hours fold only where nothing starts or stops', () => {
+  const day = '2026-09-12';
+  assert.deepEqual(quietOvernightHours([draft('lunch', day, '12:00', '13:00')]), [{ from: 0, to: 6 }]);
+  // A train passing through the night leaves it folded; one arriving at 3:00 opens 2-3 AM.
+  assert.deepEqual(quietOvernightHours([draft('train', day, '18:40', '07:15')]), [{ from: 0, to: 6 }]);
+  assert.deepEqual(quietOvernightHours([draft('bus', day, '22:00', '03:00')]), [{ from: 0, to: 2 }, { from: 3, to: 6 }]);
+  assert.deepEqual(quietOvernightHours([draft('bar', day, '21:00', '00:00')]), [{ from: 0, to: 6 }]);
+  assert.deepEqual(quietOvernightHours([draft('flight', day, '05:30', '09:00')]), [{ from: 0, to: 5 }]);
+});
+
+test('the hour scale squeezes folded hours and maps back exactly', () => {
+  const scale = hourScale([{ from: 0, to: 6 }], 40, 28);
+  assert.equal(scale.toY(6 * 60), 28);
+  assert.equal(scale.toY(7 * 60), 68);
+  assert.equal(scale.height, 28 + 18 * 40);
+  for (const minute of [0, 90, 360, 555, 1439]) assert.ok(Math.abs(scale.toMinute(scale.toY(minute)) - minute) < 0.001);
 });

@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 
+import { englishPlaceLabel } from "../../../../lib/english-place";
+
 interface ReverseResponse {
   display_name?: unknown;
+  namedetails?: unknown;
 }
 
 function toNumber(value: string | null): number | null {
@@ -33,6 +36,8 @@ export async function GET(request: Request) {
       lon: `${lon}`,
       zoom: "18",
       addressdetails: "1",
+      namedetails: "1",
+      "accept-language": "en",
     });
 
     const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
@@ -53,7 +58,7 @@ export async function GET(request: Request) {
       throw new Error("No label found");
     }
 
-    const normalizedLabel = label.trim();
+    const normalizedLabel = englishPlaceLabel(label, payload.namedetails);
     if (!normalizedLabel) {
       throw new Error("No normalized label found");
     }

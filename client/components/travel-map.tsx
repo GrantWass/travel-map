@@ -10,7 +10,7 @@ import PlansSidebarPanel from "@/components/plans-sidebar-panel";
 import SearchSidebarPanel from "@/components/search-sidebar-panel";
 import SidebarPanel from "@/components/sidebar-panel";
 import SignupRequiredModal from "@/components/signup-required-modal";
-import StudentAddMenu from "@/components/student-add-menu";
+import TripAddMenu from "@/components/trip-add-menu";
 import BrandNameButton from "@/components/brand-name-button";
 import MobileNavigation from "@/components/mobile-navigation";
 import StatusToast from "@/components/status-toast";
@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/components/ui/use-mobile";
 import { useTripEngagement } from "@/hooks/use-trip-engagement";
 import { useMapViewportTrips } from "@/hooks/use-map-viewport-trips";
-import type { MapBounds } from "@/lib/api-client";
+import type { MapBounds, SharedPlanCollection } from "@/lib/api-client";
 import { ALL_PLANS_COLLECTION_SCOPE, deriveSelectedLocationContext, deriveTripMapPanels, useTripMapStore } from "@/stores/trip-map-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useFriendsStore } from "@/stores/friends-store";
@@ -152,7 +152,31 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     const [expandedImage, setExpandedImage] = useState<{ src: string; alt: string } | null>(null);
     const [mapContextMenu, setMapContextMenu] = useState<{ x: number; y: number; lat: number; lng: number } | null>(null);
     const [plansError, setPlansError] = useState<string | null>(null);
+    const mapPanels = useMemo(
+        () =>
+            deriveTripMapPanels({
+                selectedTrip,
+                fullScreenTrip,
+                searchPanelOpen,
+                plansPanelOpen,
+            }),
+        [selectedTrip, fullScreenTrip, searchPanelOpen, plansPanelOpen],
+    );
+
+    const [mobilePlansMap, setMobilePlansMap] = useState(false);
     const [plansMapFocusKey, setPlansMapFocusKey] = useState(0);
+    const [sharedCollections, setSharedCollections] = useState<{
+        userId: number | null;
+        plans: SharedPlanCollection[];
+    }>({ userId: null, plans: [] });
+    const [sharedPlan, setSharedPlan] = useState<{
+        userId: number;
+        collection: SharedPlanCollection;
+        plans: Awaited<ReturnType<typeof getSavedPlans>>;
+    } | null>(null);
+    const sharedPlanRequest = useRef(0);
+    const activeSharedPlan = mapPanels.showPlansPanel && sharedPlan?.userId === userId ? sharedPlan : null;
+    const sharedId = activeSharedPlan?.collection.collection_id;
     const [pendingMapBounds, setPendingMapBounds] = useState<MapBounds | null>(null);
     const hasLoadedInitialViewportRef = useRef(false);
     const { loadBounds, isRefreshing: isRefreshingViewport, error: viewportError } = useMapViewportTrips();
@@ -192,7 +216,47 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
         setJourneys(plans.journeys ?? []);
         setCollections(plans.collections ?? []);
         setCollectionDetails(plans.collection_details ?? []);
-    }, [setSavedActivityIds, setSavedLodgingIds, setSavedItems, setCustomItems, setJourneys, setCollections, setCollectionDetails]);
+        if (plans.shared_collections) setSharedCollections({ userId, plans: plans.shared_collections });
+    }, [setSavedActivityIds, setSavedLodgingIds, setSavedItems, setCustomItems, setJourneys, setCollections, setCollectionDetails, userId]);
+
+    useEffect(() => {
+        if (mapPanels.showPlansPanel) return;
+        setMobilePlansMap(false);
+        sharedPlanRequest.current += 1;
+        setSharedPlan(null);
+    }, [mapPanels.showPlansPanel]);
+
+    async function openSharedPlan(collection: SharedPlanCollection) {
+        if (userId === null) return;
+        const requestId = ++sharedPlanRequest.current;
+        setPlansError(null);
+        try {
+            const plans = await getSavedPlans(collection.collection_id);
+            if (sharedPlanRequest.current !== requestId) return;
+            setSharedPlan({ userId, collection, plans });
+            setPlansMapFocusKey((key) => key + 1);
+        } catch {
+            if (sharedPlanRequest.current === requestId) setPlansError("Could not open this shared plan. Check that you still have access.");
+        }
+    }
+
+    function closeSharedPlan() {
+        sharedPlanRequest.current += 1;
+        setSharedPlan(null);
+        setPlansError(null);
+        setSelectedCollection(ALL_PLANS_COLLECTION_SCOPE);
+    }
+
+    function updateSharedPlan(operation: () => ReturnType<typeof getSavedPlans>) {
+        setPlansError(null);
+        void operation().then((plans) => {
+            setSharedPlan((current) => current && current.userId === userId && current.collection.collection_id === sharedId
+                ? { ...current, plans }
+                : current);
+        }).catch(() => {
+            setPlansError("Could not update this shared plan. Check that you still have access.");
+        });
+    }
 
     const withPlans = useCallback(
         (op: () => Promise<Awaited<ReturnType<typeof getSavedPlans>>>) => {
@@ -205,6 +269,8 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
         },
         [applySavedPlans],
     );
+
+    const editCurrentPlan = activeSharedPlan ? updateSharedPlan : withPlans;
 
     const requirePlansAuth = useCallback(
         (action: () => void) => {
@@ -223,21 +289,41 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     }, [trips]);
 
     const getSavedActivities = useTripMapStore((state) => state.getSavedActivities);
-    const savedActivities = getSavedActivities();
+    const savedActivities = activeSharedPlan
+        ? (activeSharedPlan.plans.shared_activity_stops ?? []).map((activity) => ({
+            activity,
+            tripId: activity.trip_id,
+            tripTitle: activity.trip_title ?? "Trip",
+            tripThumbnail: activity.trip_thumbnail ?? "",
+            collectionName: activeSharedPlan.collection.name,
+        }))
+        : getSavedActivities();
 
     const getSavedLodgings = useTripMapStore((state) => state.getSavedLodgings);
-    const savedLodgings = getSavedLodgings();
+    const savedLodgings = activeSharedPlan
+        ? (activeSharedPlan.plans.shared_lodging_stops ?? []).map((lodging) => ({
+            lodging,
+            tripId: lodging.trip_id,
+            tripTitle: lodging.trip_title ?? "Trip",
+            tripThumbnail: lodging.trip_thumbnail ?? "",
+            collectionName: activeSharedPlan.collection.name,
+        }))
+        : getSavedLodgings();
+
+    const visibleCustomItems = useMemo(() => activeSharedPlan ? activeSharedPlan.plans.custom_items ?? [] : customItems, [activeSharedPlan, customItems]);
+    const visibleJourneys = useMemo(() => activeSharedPlan ? activeSharedPlan.plans.journeys ?? [] : journeys, [activeSharedPlan, journeys]);
+    const mapCollection = activeSharedPlan?.collection.name ?? selectedCollection;
 
     const collectionActivities = useMemo(() => {
-        if (selectedCollection === null) return [];
-        const showAllPlans = selectedCollection === ALL_PLANS_COLLECTION_SCOPE;
+        if (mapCollection === null) return [];
+        const showAllPlans = mapCollection === ALL_PLANS_COLLECTION_SCOPE;
         const saved = savedActivities
-            .filter((a) => showAllPlans || (a.collectionName ?? "") === selectedCollection)
+            .filter((a) => showAllPlans || (a.collectionName ?? "") === mapCollection)
             .map((a) => a.activity);
-        const custom = customItems
+        const custom = visibleCustomItems
             .filter(
                 (c) =>
-                    (showAllPlans || (c.collection_name ?? "") === selectedCollection) &&
+                    (showAllPlans || (c.collection_name ?? "") === mapCollection) &&
                     (c.item_type ?? "activity") !== "lodging" &&
                     c.latitude != null &&
                     c.longitude != null,
@@ -256,18 +342,18 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 cost: null,
             }));
         return [...custom, ...saved] as TripActivity[];
-    }, [selectedCollection, savedActivities, customItems]);
+    }, [mapCollection, savedActivities, visibleCustomItems]);
 
     const collectionLodgings = useMemo(() => {
-        if (selectedCollection === null) return [];
-        const showAllPlans = selectedCollection === ALL_PLANS_COLLECTION_SCOPE;
+        if (mapCollection === null) return [];
+        const showAllPlans = mapCollection === ALL_PLANS_COLLECTION_SCOPE;
         const saved = savedLodgings
-            .filter((l) => showAllPlans || (l.collectionName ?? "") === selectedCollection)
+            .filter((l) => showAllPlans || (l.collectionName ?? "") === mapCollection)
             .map((l) => l.lodging);
-        const custom = customItems
+        const custom = visibleCustomItems
             .filter(
                 (c) =>
-                    (showAllPlans || (c.collection_name ?? "") === selectedCollection) &&
+                    (showAllPlans || (c.collection_name ?? "") === mapCollection) &&
                     c.item_type === "lodging" &&
                     c.latitude != null &&
                     c.longitude != null,
@@ -285,30 +371,19 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 cost: null,
             }));
         return [...custom, ...saved] as TripLodging[];
-    }, [selectedCollection, savedLodgings, customItems]);
+    }, [mapCollection, savedLodgings, visibleCustomItems]);
 
     const collectionJourneys = useMemo(() => {
-        if (selectedCollection === null) return [];
-        const showAllPlans = selectedCollection === ALL_PLANS_COLLECTION_SCOPE;
-        return journeys.filter(
-            (journey) => showAllPlans || (journey.collection_name ?? "") === selectedCollection,
+        if (mapCollection === null) return [];
+        const showAllPlans = mapCollection === ALL_PLANS_COLLECTION_SCOPE;
+        return visibleJourneys.filter(
+            (journey) => showAllPlans || (journey.collection_name ?? "") === mapCollection,
         );
-    }, [selectedCollection, journeys]);
+    }, [mapCollection, visibleJourneys]);
 
     const selectedLocationContext = useMemo(
         () => deriveSelectedLocationContext(trips, selectedTrip),
         [trips, selectedTrip],
-    );
-
-    const mapPanels = useMemo(
-        () =>
-            deriveTripMapPanels({
-                selectedTrip,
-                fullScreenTrip,
-                searchPanelOpen,
-                plansPanelOpen,
-            }),
-        [selectedTrip, fullScreenTrip, searchPanelOpen, plansPanelOpen],
     );
 
     const isMobile = useIsMobile();
@@ -347,7 +422,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
         persistInviteToken(inviteToken);
         router.push(
             buildSignupHref({
-                nextPath,
+                nextPath: signupPromptIntent === "add-trip" ? `/trips?returnTo=${encodeURIComponent(nextPath)}` : nextPath,
                 inviteToken,
                 prompt: signupPromptIntent ?? undefined,
             }),
@@ -436,15 +511,17 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
 
     useEffect(() => {
         if (userId === null) return;
+        let cancelled = false;
 
         getSavedPlans()
             .then((plans) => {
-                applySavedPlans(plans);
+                if (!cancelled) applySavedPlans(plans);
             })
             .catch(() => {
-                // Not authenticated or fetch failed — leave state empty.
+                // A failed refresh leaves the current plan list in place.
             });
-    }, [applySavedPlans, userId]);
+        return () => { cancelled = true; };
+    }, [applySavedPlans, userId, mapPanels.showPlansPanel]);
 
     useEffect(() => {
         if (userId === null || friendsLoaded) {
@@ -1016,7 +1093,10 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             <div className="flex h-full w-full">
                 {!isMobileTripView && (
                 <div
-                    className="h-full flex-shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
+                    className={cn("h-full flex-shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]",
+                        mapPanels.showPlansPanel && "max-md:absolute max-md:inset-x-0 max-md:z-[1100]",
+                        mapPanels.showPlansPanel && mobilePlansMap && "max-md:hidden",
+                    )}
                     style={{
                         width:
                                 mapPanels.showSidebar || mapPanels.showSearchPanel || mapPanels.showPlansPanel ? REVIEW_PANEL_WIDTH : 0,
@@ -1044,50 +1124,64 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                     )}
                     {frozenPanels.showPlansPanel && (
                         <PlansSidebarPanel
+                            key={sharedId ?? "personal"}
                             error={plansError}
+                            sharedPlan={activeSharedPlan?.collection}
+                            sharedCollections={sharedCollections.userId === userId ? sharedCollections.plans : []}
+                            onOpenSharedPlan={(plan) => void openSharedPlan(plan)}
+                            onCloseSharedPlan={closeSharedPlan}
                             savedActivities={savedActivities}
                             savedLodgings={savedLodgings}
-                            customItems={customItems}
-                            journeys={journeys}
-                            collections={collections}
-                            collectionDetails={collectionDetails}
-                            selectedCollection={selectedCollection}
+                            customItems={visibleCustomItems}
+                            journeys={visibleJourneys}
+                            collections={activeSharedPlan?.plans.collections ?? collections}
+                            collectionDetails={activeSharedPlan?.plans.collection_details ?? collectionDetails}
+                            onShowMap={() => {
+                                setMobilePlansMap(true);
+                                setPlansMapFocusKey((key) => key + 1);
+                            }}
                             onSelectCollection={(scope) => {
                                 setSelectedCollection(scope);
                                 setPlansMapFocusKey((key) => key + 1);
                             }}
                             onClose={() => {
+                                closeSharedPlan();
                                 closePlansPanel();
                             }}
                             onOpenTrip={(tripId) => {
+                                closeSharedPlan();
                                 closePlansPanel();
                                 void openTripById(tripId);
                             }}
                             onAddCustomItem={(payload) =>
-                                withPlans(() => addCustomPlanItem(payload))
+                                editCurrentPlan(() => addCustomPlanItem(payload, sharedId))
                             }
                             onUpdateCustomItem={(itemId, patch) =>
-                                withPlans(() => updateCustomPlanItem(itemId, patch))
+                                editCurrentPlan(() => updateCustomPlanItem(itemId, patch, sharedId))
                             }
                             onDeleteCustomItem={(itemId) =>
-                                withPlans(() => deleteCustomPlanItem(itemId))
+                                editCurrentPlan(() => deleteCustomPlanItem(itemId, sharedId))
                             }
-                                            onMoveCustomItem={(itemId, collectionName) =>
+                            onMoveCustomItem={(itemId, collectionName) =>
                                 withPlans(() => moveCustomPlanItemToCollection(itemId, collectionName))
                             }
                             onAddJourney={(payload) =>
-                                withPlans(() => addPlanJourney(payload))
+                                editCurrentPlan(() => addPlanJourney(payload, sharedId))
                             }
                             onUpdateJourney={(journeyId, patch) =>
-                                withPlans(() => updatePlanJourney(journeyId, patch))
+                                editCurrentPlan(() => updatePlanJourney(journeyId, patch, sharedId))
                             }
                             onDeleteJourney={(journeyId) =>
-                                withPlans(() => deletePlanJourney(journeyId))
+                                editCurrentPlan(() => deletePlanJourney(journeyId, sharedId))
                             }
                             onUpdateCollectionDates={(name, startDate, endDate) =>
-                                withPlans(() => updatePlanCollectionDates(name, startDate, endDate))
+                                editCurrentPlan(() => updatePlanCollectionDates(name, startDate, endDate, sharedId))
                             }
                             onToggleSavedActivity={(activityId) => {
+                                if (activeSharedPlan) {
+                                    updateSharedPlan(() => toggleSavedActivityApi(activityId, activeSharedPlan.collection.name, sharedId));
+                                    return;
+                                }
                                 requirePlansAuth(() => {
                                     removeSavedActivityId(activityId);
                                     toggleSavedActivityApi(activityId)
@@ -1100,6 +1194,10 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                                 });
                             }}
                             onToggleSavedLodging={(lodgingId) => {
+                                if (activeSharedPlan) {
+                                    updateSharedPlan(() => toggleSavedLodgingApi(lodgingId, activeSharedPlan.collection.name, sharedId));
+                                    return;
+                                }
                                 requirePlansAuth(() => {
                                     removeSavedLodgingId(lodgingId);
                                     toggleSavedLodgingApi(lodgingId)
@@ -1145,6 +1243,11 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         } : undefined}
                         onViewportChange={handleViewportChange}
                     />
+                    {mapPanels.showPlansPanel && mobilePlansMap && (
+                        <button type="button" className="app-control absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] min-h-11 -translate-x-1/2 rounded-full px-5 text-sm font-semibold md:hidden" onClick={() => setMobilePlansMap(false)}>
+                            List view
+                        </button>
+                    )}
                     {pendingMapBounds && !mapPanels.showAnyLeftSidebar && (
                         <button
                             type="button"
@@ -1282,7 +1385,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 onConfirm={handleContinueToSignup}
             />
 
-            <StudentAddMenu
+            <TripAddMenu
                 visible={!isMobile && !mapPanels.showAnyLeftSidebar}
                 onAddTrip={() => {
                     requireAuth("add-trip", () => {
@@ -1326,7 +1429,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 active={mapPanels.showSearchPanel ? "search" : mapPanels.showPlansPanel ? "plans" : "explore"}
                 onExplore={() => { clearSelections(); closeSearchPanel(); closePlansPanel(); }}
                 onSearch={openSearchPanel}
-                onPlans={() => requireAuth("plans", togglePlansPanel)}
+                onPlans={() => requireAuth("plans", () => mobilePlansMap && mapPanels.showPlansPanel ? setMobilePlansMap(false) : togglePlansPanel())}
                 onAddTrip={() => requireAuth("add-trip", () => router.push(`/trips?returnTo=${encodeURIComponent(pathname || "/")}`))}
                 onFriends={() => requireAuth("friends", () => setFriendsOpen(true))}
                 onProfile={() => requireAuth("profile", () => { if (userId !== null) void openProfile(userId, "top-right"); })}

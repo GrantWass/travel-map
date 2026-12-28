@@ -1,12 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
 import dynamic from "next/dynamic";
 
 import TravelMap from "@/components/travel-map";
-import { getStepsForUser } from "@/lib/onboarding-steps";
+import { ONBOARDING_STEPS } from "@/lib/onboarding-steps";
 import type { Trip } from "@/lib/api-types";
 import { useAuthStore } from "@/stores/auth-store";
+import { useTripMapStore } from "@/stores/trip-map-store";
 
 const OnboardingTour = dynamic(() => import("@/components/onboarding-tour"));
 
@@ -20,12 +20,8 @@ export default function MapPageClient({ initialPublicTrips, initialDeferredTripI
   const user = useAuthStore((state) => state.user);
   const refreshSession = useAuthStore((state) => state.refreshSession);
 
-  const pendingSteps = useMemo(() => {
-    if (status !== "authenticated" || !user) return [];
-    const completed = new Set(user.completed_onboarding_tours ?? []);
-    const isStudent = Boolean(user.verified);
-    return getStepsForUser(isStudent).filter((s) => !completed.has(s.id));
-  }, [status, user]);
+  const plansOpen = useTripMapStore((state) => state.plansPanelOpen);
+  const showTour = status === "authenticated" && user && !plansOpen && !user.completed_onboarding_tours?.includes("welcome");
 
   function handleTourComplete() {
     void refreshSession();
@@ -37,8 +33,8 @@ export default function MapPageClient({ initialPublicTrips, initialDeferredTripI
         initialPublicTrips={initialPublicTrips}
         initialDeferredTripIds={initialDeferredTripIds}
       />
-      {pendingSteps.length > 0 && (
-        <OnboardingTour steps={pendingSteps} onComplete={handleTourComplete} />
+      {showTour && (
+        <OnboardingTour key={user.user_id} steps={ONBOARDING_STEPS} onComplete={handleTourComplete} />
       )}
     </>
   );

@@ -1,22 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowLeft,
   BedDouble,
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   AlertTriangle,
   Loader2,
   MoveVertical,
   Pin,
   Plus,
+  Trash2,
   X,
 } from "lucide-react";
 
 import {
   getPlanItinerary,
+  ApiError,
   savePlanItinerary,
   type PlanItinerarySourceType,
 } from "@/lib/api-client";
@@ -25,7 +27,9 @@ import { cn } from "@/lib/utils";
 import type { JourneyMode } from "@/lib/api-client";
 import { JOURNEY_ICONS } from "@/components/journey-form";
 import { journeyModeMeta } from "@/lib/journeys";
-import { findConflicts, layoutLanes, placeDatedTravel, travelLegs } from "@/lib/itinerary-layout";
+import TripDayWindow from "@/components/trip-day-window";
+import { MAX_TRIP_DAYS, addDays, daysInclusive, formatShortDay, isoDay, listDays, parseIsoDay } from "@/lib/calendar-days";
+import { findConflicts, hourScale, layoutLanes, placeDatedTravel, quietOvernightHours, travelLegs } from "@/lib/itinerary-layout";
 
 export interface PlanItinerarySource {
   sourceType: PlanItinerarySourceType;
@@ -68,13 +72,19 @@ interface TimedSegment {
 
 interface PlanItineraryProps {
   collectionName: string;
+  sharedCollectionId?: number;
   sources: PlanItinerarySource[];
   /** Travel window from the plan, so the itinerary opens on the right days. */
   defaultStartDate?: string | null;
   defaultEndDate?: string | null;
 }
 
-const HOUR_HEIGHT = 26;
+/** Hour rows grow to fill the screen, within what stays readable. */
+const MIN_HOUR_HEIGHT = 36;
+const MAX_HOUR_HEIGHT = 72;
+/** A folded stretch of night: thin, but still tall enough to tap. */
+const FOLD_HEIGHT = 28;
+const GUTTER = 52;
 
 function formatHour(hour: number) {
   if (hour === 0) return "12 AM";
@@ -129,34 +139,6 @@ function draftEndMinutes(item: Draft) {
   return end > start ? end : start + 60;
 }
 
-function addDays(value: Date, amount: number) {
-  const next = new Date(value);
-  next.setDate(next.getDate() + amount);
-  return next;
-}
-
-function daysInclusive(start: string, end: string) {
-  return Math.round((parseIsoDay(end).getTime() - parseIsoDay(start).getTime()) / 86_400_000) + 1;
-}
-
-function isoDay(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function parseIsoDay(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  return new Date(year, month - 1, day);
-}
-
-function startOfWeek(date: Date) {
-  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  start.setDate(start.getDate() - start.getDay());
-  return start;
-}
-
 function formatDay(value: string) {
   const [year, month, day] = value.split("-").map(Number);
   return new Date(year, month - 1, day).toLocaleDateString("en-US", {
@@ -170,7 +152,7 @@ function sourceKey(type: PlanItinerarySourceType | null, id: number | null) {
   return type && id ? `${type}-${id}` : null;
 }
 
-export default function PlanItinerary({ collectionName, sources, defaultStartDate, defaultEndDate }: PlanItineraryProps) {
+export default function PlanItinerary({ collectionName, sharedCollectionId, sources, defaultStartDate, defaultEndDate }: PlanItineraryProps) {
   const firstDay = defaultStartDate ?? isoDay(new Date());
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -182,21 +164,33 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
   const [newTitle, setNewTitle] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date(`${firstDay}T00:00:00`)));
   const [startDate, setStartDate] = useState(firstDay);
   const [endDate, setEndDate] = useState(defaultEndDate ?? isoDay(addDays(new Date(`${firstDay}T00:00:00`), 6)));
   const [savedStartDate, setSavedStartDate] = useState(startDate);
   const [savedEndDate, setSavedEndDate] = useState(endDate);
-  const [showWeekTimeline, setShowWeekTimeline] = useState(false);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [firstVisibleDay, setFirstVisibleDay] = useState(0);
+  /** Small screens only: the add/edit tray folds away so the calendar gets the height. */
+  const [trayOpen, setTrayOpen] = useState(false);
+  const gridHeaderRef = useRef<HTMLDivElement>(null);
+  const newTitleRef = useRef<HTMLInputElement>(null);
   const [dateError, setDateError] = useState<string | null>(null);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [showNight, setShowNight] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
   const dragMoved = useRef(false);
   const loadedCollection = useRef<string | null>(null);
+  const revision = useRef<string | undefined>(undefined);
+  const hasConflict = useRef(false);
+  const hasUnsavedChanges = useRef(false);
   const temporaryId = useRef(0);
-  const closePanel = useCallback(() => setOpen(false), []);
+  const closePanel = useCallback(() => {
+    if (hasConflict.current || !hasUnsavedChanges.current) loadedCollection.current = null;
+    setOpen(false);
+  }, []);
   const dialogRef = useDialogAccessibility(open, closePanel);
 
   useEffect(() => {
@@ -204,8 +198,10 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
     loadedCollection.current = collectionName;
     setLoading(true);
     setError(null);
-    getPlanItinerary(collectionName)
+    getPlanItinerary(collectionName, sharedCollectionId)
       .then((itinerary) => {
+        revision.current = itinerary.revision;
+        hasConflict.current = false;
         const mapped = itinerary.items.map((item) => ({
           key: `db-${item.plan_itinerary_item_id}`,
           dayDate: item.day_date,
@@ -242,9 +238,9 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
           }
           void persist(reconciled, nextStart, nextEnd, true);
         }
-        setWeekStart(daysInclusive(nextStart, nextEnd) <= 7 ? parseIsoDay(nextStart) : startOfWeek(parseIsoDay(nextStart)));
-        setSelectedDay(firstScheduledDay ?? nextStart);
-        setShowWeekTimeline(daysInclusive(nextStart, nextEnd) <= 7);
+        // Mid-trip, today is the day you want; before it, start at the beginning.
+        const today = isoDay(new Date());
+        setSelectedDay(today >= nextStart && today <= nextEnd ? today : nextStart);
       })
       .catch(() => {
         loadedCollection.current = null;
@@ -253,7 +249,7 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       .finally(() => setLoading(false));
     // persist/nextKey are stable in behaviour; re-running on their identity would reload on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collectionName, open, defaultStartDate, defaultEndDate]);
+  }, [collectionName, sharedCollectionId, open, defaultStartDate, defaultEndDate]);
 
   // Travel added or re-dated after the first load: place it too. Without this a
   // newly dated ferry is neither on the calendar nor in the add list.
@@ -291,16 +287,6 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
     return !usedSources.has(`${source.sourceType}-${source.sourceId}`);
   });
   const selectedDraft = drafts.find((item) => item.key === selectedDraftKey) ?? null;
-  const earliestScheduledHour = drafts.reduce((earliest, item) => {
-    if (item.scheduleType !== "time" || !item.startTime) return earliest;
-    const endHour = item.endDayDate && item.dayDate && item.endDayDate > item.dayDate && item.endTime
-      ? Number(item.endTime.slice(0, 2))
-      : earliest;
-    return Math.min(earliest, Number(item.startTime.slice(0, 2)), endHour);
-  }, 6);
-  const hourRows = Array.from({ length: 24 - earliestScheduledHour }, (_, index) => earliestScheduledHour + index);
-  const [selectedHour, selectedMinute] = selectedTime.split(":").map(Number);
-  const selectedTimeTop = (((selectedHour * 60 + selectedMinute) - earliestScheduledHour * 60) / 60) * HOUR_HEIGHT;
   const timedSegmentsByDay = useMemo(() => {
     const days = new Map<string, TimedSegment[]>();
     drafts.forEach((item) => {
@@ -310,9 +296,9 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
         const { day } = splitAbsoluteMinutes(index * 1440);
         const isStart = day === item.dayDate;
         const isEnd = day === endDay;
-        const startMinute = isStart ? timeToMinutes(item.startTime) : earliestScheduledHour * 60;
+        const startMinute = isStart ? timeToMinutes(item.startTime) : 0;
         const endMinute = isEnd ? timeToMinutes(item.endTime, startMinute + 60) : 1440;
-        if (endMinute <= earliestScheduledHour * 60) continue;
+        if (endMinute <= 0) continue; // ended at midnight
         days.set(day, [...(days.get(day) ?? []), { item, startMinute, endMinute, isStart, isEnd, lane: 0, lanes: 1 }]);
       }
     });
@@ -322,7 +308,7 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       items.forEach((segment) => Object.assign(segment, lanes.get(segment.item.key) ?? { lane: 0, lanes: 1 }));
     });
     return days;
-  }, [drafts, earliestScheduledHour]);
+  }, [drafts]);
   const travelersOf = (item: Draft) => sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.travelers ?? [];
   const conflicts = findConflicts(drafts, travelersOf);
   const conflictKeys = new Set(conflicts.flatMap((conflict) => [conflict.a, conflict.b]));
@@ -347,37 +333,102 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
   const scheduledCount = drafts.filter((item) => item.dayDate).length;
   const isDirty = JSON.stringify(drafts) !== JSON.stringify(savedDrafts)
     || startDate !== savedStartDate || endDate !== savedEndDate;
+  hasUnsavedChanges.current = isDirty;
   const tripLength = startDate && endDate && endDate >= startDate ? daysInclusive(startDate, endDate) : 0;
-  const isLongTrip = tripLength > 7;
+  // Only the trip's own days, on one continuous timeline.
+  const tripDays = useMemo(() => listDays(startDate, endDate), [endDate, startDate]);
+  const timelineWidth = Math.max(0, viewport.width - GUTTER);
+  const fittingDays = Math.max(1, Math.floor(timelineWidth / (timelineWidth < 700 ? 104 : 120)));
+  const showsWholeTrip = tripDays.length <= fittingDays;
+  const visibleDays = showsWholeTrip ? Math.max(1, tripDays.length) : fittingDays;
+  const dayWidth = timelineWidth / visibleDays;
+  const currentQuietHours = quietOvernightHours(drafts);
+  // Held still while dragging: hours opening up mid-drag would slide the grid out from under the pointer.
+  const settledQuietHours = useRef(currentQuietHours);
+  if (!draggingKey) settledQuietHours.current = currentQuietHours;
+  const quietHours = settledQuietHours.current;
+  const foldedHours = showNight ? [] : quietHours;
+  const openHours = 24 - foldedHours.reduce((total, run) => total + run.to - run.from, 0);
+  const hourHeight = Math.max(MIN_HOUR_HEIGHT, Math.min(MAX_HOUR_HEIGHT, Math.floor((viewport.height - foldedHours.length * FOLD_HEIGHT) / openHours)));
+  const scale = hourScale(foldedHours, hourHeight, FOLD_HEIGHT);
+  const selectedTimeTop = scale.toY(timeToMinutes(selectedTime));
+  // Drags outlive the render that started them, so they read the live scale.
+  const gridScale = useRef(scale);
+  gridScale.current = scale;
+  const pointerMinute = (clientY: number, columnTop: number) => gridScale.current.toMinute(clientY - columnTop);
 
-  const weekDays = useMemo(
-    () => Array.from({ length: 7 }, (_, index) => {
-      const date = new Date(weekStart);
-      date.setDate(date.getDate() + index);
-      return date;
-    }),
-    [weekStart],
-  );
-  const tripWeeks = useMemo(() => {
-    if (!startDate || !endDate || endDate < startDate) return [];
-    const weeks: Array<{ start: Date; end: Date; itemCount: number }> = [];
-    let cursor = startOfWeek(parseIsoDay(startDate));
-    const tripEnd = parseIsoDay(endDate);
-    while (cursor <= tripEnd) {
-      const rawEnd = addDays(cursor, 6);
-      const visibleStart = cursor < parseIsoDay(startDate) ? parseIsoDay(startDate) : cursor;
-      const visibleEnd = rawEnd > tripEnd ? tripEnd : rawEnd;
-      const rangeStart = isoDay(visibleStart);
-      const rangeEnd = isoDay(visibleEnd);
-      weeks.push({
-        start: new Date(cursor),
-        end: rawEnd,
-        itemCount: drafts.filter((item) => item.dayDate && item.dayDate >= rangeStart && item.dayDate <= rangeEnd).length,
-      });
-      cursor = addDays(cursor, 7);
+  const itemsPerDay = useMemo(() => {
+    const counts = new Map<string, number>();
+    drafts.forEach((item) => { if (item.dayDate) counts.set(item.dayDate, (counts.get(item.dayDate) ?? 0) + 1); });
+    return counts;
+  }, [drafts]);
+  const outsideDays = drafts
+    .filter((item) => item.dayDate && tripDays.length > 0 && (item.dayDate < startDate || item.dayDate > endDate))
+    .flatMap((item) => [item.dayDate!, item.endDayDate ?? item.dayDate!])
+    .sort();
+  const outsideCount = drafts.filter((item) => item.dayDate && tripDays.length > 0 && (item.dayDate < startDate || item.dayDate > endDate)).length;
+
+  useEffect(() => {
+    if (!scroller) return;
+    const measure = () => setViewport({
+      width: scroller.clientWidth,
+      height: scroller.clientHeight - (gridHeaderRef.current?.offsetHeight ?? 0),
+    });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    if (gridHeaderRef.current) observer.observe(gridHeaderRef.current);
+    return () => observer.disconnect();
+  }, [scroller]);
+
+  // Open on the selected day, then hold the same first day when the screen resizes.
+  const positionedScroller = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!scroller || timelineWidth === 0) return;
+    const opening = positionedScroller.current !== scroller;
+    positionedScroller.current = scroller;
+    const index = opening ? Math.max(0, tripDays.indexOf(selectedDay ?? "")) : firstVisibleDay;
+    scroller.scrollTo({ left: index * dayWidth, behavior: "instant" });
+    // Only a new scroller or a new column width should reposition the timeline.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scroller, dayWidth]);
+
+  // The tray takes height from the calendar on small screens; don't let it cover the chosen time.
+  useEffect(() => {
+    if (!scroller || !trayOpen || viewport.height <= 0) return;
+    if (selectedTimeTop < scroller.scrollTop || selectedTimeTop > scroller.scrollTop + viewport.height - hourHeight) {
+      scroller.scrollTo({ top: Math.max(0, selectedTimeTop - viewport.height / 3) });
     }
-    return weeks;
-  }, [drafts, endDate, startDate]);
+    // Only a height change can cover it; picking a time never should scroll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scroller, trayOpen, viewport.height]);
+
+  function trackScroll(element: HTMLDivElement) {
+    if (dayWidth <= 0) return;
+    const first = Math.round(element.scrollLeft / dayWidth);
+    if (first === firstVisibleDay) return;
+    setFirstVisibleDay(first);
+    // What you add should land on a day you can see.
+    const selected = tripDays.indexOf(selectedDay ?? "");
+    if (!selectedDraftKey && (selected < first || selected >= first + visibleDays)) setSelectedDay(tripDays[first] ?? null);
+  }
+
+  function scrollToDay(day: string) {
+    const index = tripDays.indexOf(day);
+    if (index < 0 || (index >= firstVisibleDay && index < firstVisibleDay + visibleDays)) return;
+    scroller?.scrollTo({ left: index * dayWidth });
+  }
+
+  function selectDraft(item: Draft, day: string) {
+    setSelectedDay(day);
+    setSelectedDraftKey(item.key);
+    setTrayOpen(true);
+  }
+
+  function updateDraft(key: string, fields: Partial<Draft>) {
+    setDrafts((current) => current.map((item) => item.key === key ? { ...item, ...fields } : item));
+  }
+
   function nextKey() {
     temporaryId.current += 1;
     return `tmp-${temporaryId.current}`;
@@ -397,6 +448,10 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       ) : null,
       endDayDate: source.scheduleType === "time" ? selectedDay : null,
     }]);
+    // Move on to the next free slot so adding several in a row doesn't stack them.
+    if (source.scheduleType === "time" && !source.defaultTime) {
+      setSelectedTime(minutesToTime(timeToMinutes(selectedTime) + (source.defaultDurationMinutes ?? 60)));
+    }
   }
 
   function addFreeform() {
@@ -409,6 +464,7 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       endDayDate: selectedDay,
     }]);
     setNewTitle("");
+    setSelectedTime(minutesToTime(timeToMinutes(selectedTime) + 60));
   }
 
   function save() {
@@ -434,7 +490,8 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
         start_time: item.startTime,
         end_time: item.endTime,
         end_day_date: item.endDayDate,
-      })), start, end);
+      })), start, end, sharedCollectionId, revision.current);
+      revision.current = itinerary.revision;
       const mapped = itinerary.items.map((item) => ({
         key: `db-${item.plan_itinerary_item_id}`,
         dayDate: item.day_date,
@@ -452,30 +509,17 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       setSavedStartDate(itinerary.start_date ?? start);
       setSavedEndDate(itinerary.end_date ?? end);
     } catch (saveError) {
+      if (saveError instanceof ApiError && saveError.status === 409) {
+        hasConflict.current = true;
+        setError(saveError.message);
+        return;
+      }
       setError(quiet
         ? "Your travel is placed on its dates, but it isn't saved yet. Press Save to keep it."
         : saveError instanceof Error ? saveError.message : "Could not save this itinerary.");
     } finally {
       setSaving(false);
     }
-  }
-
-  const weekEnd = weekDays[6];
-  const weekLabel = weekStart.getMonth() === weekEnd.getMonth()
-    ? `${weekStart.toLocaleDateString("en-US", { month: "long" })} ${weekStart.getDate()}–${weekEnd.getDate()}, ${weekEnd.getFullYear()}`
-    : `${weekStart.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${weekEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
-
-  function shiftWeek(direction: -1 | 1) {
-    setWeekStart((current) => {
-      const next = new Date(current);
-      next.setDate(next.getDate() + direction * 7);
-      return next;
-    });
-    setSelectedDay((current) => {
-      const next = current ? parseIsoDay(current) : new Date(weekStart);
-      next.setDate(next.getDate() + direction * 7);
-      return isoDay(next);
-    });
   }
 
   function updateTripDates(nextStart: string, nextEnd: string) {
@@ -485,10 +529,13 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       setDateError("Choose an end date on or after the start date.");
       return;
     }
+    if (daysInclusive(nextStart, nextEnd) > MAX_TRIP_DAYS) {
+      setDateError("Trips can be up to two years long.");
+      return;
+    }
     setDateError(null);
-    setWeekStart(daysInclusive(nextStart, nextEnd) <= 7 ? parseIsoDay(nextStart) : startOfWeek(parseIsoDay(nextStart)));
     setSelectedDay(nextStart);
-    setShowWeekTimeline(daysInclusive(nextStart, nextEnd) <= 7);
+    scroller?.scrollTo({ left: 0 });
   }
 
   function resizeTime(item: Draft, edge: "start" | "end", event: ReactPointerEvent<HTMLElement>) {
@@ -506,8 +553,9 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       const column = hovered?.closest<HTMLElement>("[data-itinerary-day]");
       const nextDay = column?.dataset.itineraryDay;
       if (!column || !nextDay || !isTripDay(nextDay)) return;
+      setDraggingKey(item.key);
       const bounds = column.getBoundingClientRect();
-      const rawMinute = earliestScheduledHour * 60 + ((moveEvent.clientY - bounds.top) / HOUR_HEIGHT) * 60;
+      const rawMinute = pointerMinute(moveEvent.clientY, bounds.top);
       const minute = Math.max(0, Math.min(23 * 60 + 45, Math.round(rawMinute / 15) * 15));
       const pointed = dayIndex(nextDay) * 1440 + minute;
       const next = edge === "start"
@@ -521,6 +569,7 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       }));
     };
     const onUp = () => {
+      setDraggingKey(null);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -544,7 +593,7 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
     const originDay = originColumn?.dataset.itineraryDay ?? item.dayDate;
     const originBounds = originColumn?.getBoundingClientRect();
     const originMinute = originBounds
-      ? earliestScheduledHour * 60 + ((event.clientY - originBounds.top) / HOUR_HEIGHT) * 60
+      ? pointerMinute(event.clientY, originBounds.top)
       : timeToMinutes(item.startTime);
     const grabOffset = dayIndex(originDay) * 1440 + originMinute - start;
     const tripStart = absoluteMinutes(startDate, "00:00");
@@ -562,10 +611,10 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       const nextDay = column?.dataset.itineraryDay;
       if (!column || !nextDay || !isTripDay(nextDay)) return;
       const bounds = column.getBoundingClientRect();
-      const rawMinute = earliestScheduledHour * 60 + ((moveEvent.clientY - bounds.top) / HOUR_HEIGHT) * 60;
-      const pointer = dayIndex(nextDay) * 1440 + Math.round(rawMinute / 15) * 15;
+      const rawMinute = pointerMinute(moveEvent.clientY, bounds.top);
+      const pointer = dayIndex(nextDay) * 1440 + rawMinute;
       const lockedDay = pin?.day ? dayIndex(item.dayDate!) * 1440 : null;
-      const unclamped = Math.max(tripStart, Math.min(tripEnd - duration, pointer - grabOffset));
+      const unclamped = Math.max(tripStart, Math.min(tripEnd - duration, Math.round((pointer - grabOffset) / 15) * 15));
       // Booked day stays put; only the time of day can move.
       const nextStart = lockedDay === null ? unclamped : lockedDay + Math.max(0, Math.min(1440 - 15, unclamped - Math.floor(unclamped / 1440) * 1440));
       const nextEnd = nextStart + duration;
@@ -624,159 +673,214 @@ export default function PlanItinerary({ collectionName, sources, defaultStartDat
       </button>
 
       {open && typeof document !== "undefined" && createPortal(
-        <>
-          <button
-            type="button"
-            className="fixed inset-0 z-[1890] cursor-default bg-black/25 backdrop-blur-[1px] md:bg-black/10"
-            onClick={closePanel}
-            aria-label="Close itinerary"
-          />
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${collectionName} itinerary`}
-            className="fixed inset-x-2 bottom-[max(5.25rem,env(safe-area-inset-bottom))] top-2 z-[1900] flex min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl md:bottom-5 md:left-auto md:right-5 md:top-5 md:w-[min(760px,calc(100vw-2.5rem))]"
-          >
-            <div ref={dialogRef} className="contents">
-              <header className="flex flex-shrink-0 items-center gap-3 border-b border-border/60 px-4 py-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10"><CalendarDays className="h-4.5 w-4.5 text-primary" /></span>
-                <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-foreground">{collectionName}</p><p className="text-xs text-muted-foreground">{isLongTrip && !showWeekTimeline ? `${tripLength}-day trip · choose a week` : weekLabel}</p></div>
-                {isLongTrip && showWeekTimeline && <button type="button" onClick={() => setShowWeekTimeline(false)} className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary">All weeks</button>}
-                {isLongTrip && showWeekTimeline && <>
-                  <button type="button" onClick={() => shiftWeek(-1)} aria-label="Previous week" className="rounded-full p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"><ChevronLeft className="h-4 w-4" /></button>
-                  <button type="button" onClick={() => shiftWeek(1)} aria-label="Next week" className="rounded-full p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"><ChevronRight className="h-4 w-4" /></button>
-                </>}
-                <button type="button" onClick={closePanel} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Close itinerary panel"><X className="h-4 w-4" /></button>
-              </header>
-
-              <div className="flex flex-wrap items-center gap-2 border-b border-border/60 bg-card px-4 py-2">
-                <label className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Start<input type="date" value={startDate} onChange={(event) => updateTripDates(event.target.value, endDate)} className="rounded-lg border border-border bg-background px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-foreground" /></label>
-                <span className="text-muted-foreground">–</span>
-                <label className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">End<input type="date" value={endDate} min={startDate} onChange={(event) => updateTripDates(startDate, event.target.value)} className="rounded-lg border border-border bg-background px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-foreground" /></label>
-                {tripLength > 0 && <span className="rounded-full bg-secondary px-2 py-1 text-[10px] font-medium text-muted-foreground">{tripLength} {tripLength === 1 ? "day" : "days"}</span>}
-                {dateError && <span role="alert" className="text-xs text-destructive">{dateError}</span>}
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${collectionName} itinerary`}
+          className="fixed inset-0 z-[1900] flex min-w-0 flex-col overflow-hidden bg-card pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]"
+        >
+          <div ref={dialogRef} className="contents">
+            <header className="flex flex-shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border/60 px-3 py-2 sm:px-4">
+              <button type="button" onClick={closePanel} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Close itinerary panel"><ArrowLeft className="h-4.5 w-4.5" /></button>
+              <div className="min-w-0 flex-1 sm:max-w-xs sm:flex-initial">
+                <h2 className="truncate text-sm font-semibold text-foreground">{collectionName}</h2>
+                <p className="truncate text-xs text-muted-foreground">{tripLength > 0 && `${tripLength} ${tripLength === 1 ? "day" : "days"} · `}{isDirty ? "Unsaved changes" : `${scheduledCount} scheduled`}</p>
               </div>
+              <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
+                <input type="date" aria-label="Itinerary start date" value={startDate} onChange={(event) => updateTripDates(event.target.value, endDate)} className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:flex-none" />
+                <span className="text-muted-foreground">–</span>
+                <input type="date" aria-label="Itinerary end date" value={endDate} min={startDate} onChange={(event) => updateTripDates(startDate, event.target.value)} className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:flex-none" />
+              </div>
+              <div className="ml-auto flex flex-shrink-0 items-center gap-1">
+                {isDirty && <button type="button" onClick={() => { setDrafts(savedDrafts); setSelectedDraftKey(null); updateTripDates(savedStartDate, savedEndDate); }} className="rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground">Reset</button>}
+                <button type="button" onClick={() => void save()} disabled={saving || !isDirty || Boolean(dateError)} aria-label="Save itinerary" className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-sm disabled:opacity-40">{saving && <Loader2 className="h-3 w-3 animate-spin" />}Save</button>
+              </div>
+            </header>
 
-              {loading ? (
-                <div className="flex min-h-0 flex-1 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-              ) : (
-                <>
-                  {isLongTrip && !showWeekTimeline ? (
-                    <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background/40 p-4">
-                      <div className="mx-auto max-w-2xl">
-                        <div className="mb-4"><h3 className="text-base font-semibold text-foreground">Plan one week at a time</h3><p className="mt-1 text-xs text-muted-foreground">Choose a week to add activities and fine-tune start and end times.</p></div>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          {tripWeeks.map((week, index) => {
-                            const visibleStart = week.start < parseIsoDay(startDate) ? parseIsoDay(startDate) : week.start;
-                            const visibleEnd = week.end > parseIsoDay(endDate) ? parseIsoDay(endDate) : week.end;
-                            return <button key={isoDay(week.start)} type="button" onClick={() => { setWeekStart(week.start); setSelectedDay(isoDay(visibleStart)); setShowWeekTimeline(true); }} className="group rounded-2xl border border-border bg-card p-4 text-left shadow-sm transition hover:border-primary/35 hover:shadow-md"><span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">Week {index + 1}</span><span className="mt-1 block text-sm font-semibold text-foreground">{visibleStart.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – {visibleEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span><span className="mt-4 flex items-center justify-between text-xs text-muted-foreground"><span>{week.itemCount ? `${week.itemCount} scheduled` : "Nothing scheduled yet"}</span><ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" /></span></button>;
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  ) : <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background/40">
-                    <div className="min-w-[650px]">
-                      <div className="sticky top-0 z-30 grid grid-cols-[54px_repeat(7,minmax(84px,1fr))] border-b border-border bg-card/95 backdrop-blur">
-                        <span />
-                        {weekDays.map((date) => {
-                          const iso = isoDay(date);
-                          const isToday = iso === isoDay(new Date());
-                          const inTrip = isTripDay(iso);
-                          return <button key={iso} type="button" disabled={!inTrip} onClick={() => setSelectedDay(iso)} className={cn("flex flex-col items-center border-l border-border/60 py-2 text-muted-foreground hover:bg-secondary/60", selectedDay === iso && "bg-primary/5 text-primary", !inTrip && "cursor-not-allowed bg-secondary/30 opacity-35 hover:bg-secondary/30")}><span className="text-[10px] font-semibold uppercase tracking-wide">{date.toLocaleDateString("en-US", { weekday: "short" })}</span><span className={cn("mt-0.5 flex h-7 w-7 items-center justify-center rounded-full text-sm font-semibold", isToday && inTrip && "bg-primary text-primary-foreground")}>{date.getDate()}</span></button>;
-                        })}
-                        <span className="flex items-center justify-end border-t border-border/60 pr-2 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">Night</span>
-                        {weekDays.map((date) => {
-                          const iso = isoDay(date);
-                          const inTrip = isTripDay(iso);
-                          const stays = inTrip ? staysByDay.get(iso) ?? [] : [];
-                          return <div key={`night-${iso}`} className={cn("relative min-h-10 border-l border-t border-border/60 bg-emerald-500/[0.04] p-1", !inTrip && "bg-secondary/30 opacity-35")}><button type="button" disabled={!inTrip} onClick={() => { setSelectedDay(iso); setSelectedDraftKey(null); }} className="absolute inset-0" aria-label={`Select night of ${formatDay(iso)}`} />{stays.map((item) => { const source = sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? ""); return <button key={item.key} type="button" onClick={() => { setSelectedDay(iso); setSelectedDraftKey(item.key); }} className="relative block w-full truncate rounded-md bg-emerald-500 px-1.5 py-1 text-left text-[10px] font-medium text-white shadow-sm" title={source?.title ?? item.title ?? "Stay"}>{source?.title ?? item.title}</button>; })}</div>;
-                        })}
-                      </div>
+            {(error || dateError) && <p role="alert" className="flex-shrink-0 bg-destructive/10 px-4 py-2 text-xs text-destructive">{error || dateError}</p>}
+            {notice && <p role="status" className="flex flex-shrink-0 items-center gap-1.5 border-b border-border/60 bg-primary/5 px-4 py-1.5 text-xs text-foreground"><Pin className="h-3 w-3 flex-shrink-0 text-primary" />{notice}<button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="ml-auto rounded-full p-1 text-muted-foreground hover:bg-secondary"><X className="h-3 w-3" /></button></p>}
+            {outsideCount > 0 && !loading && <p className="flex flex-shrink-0 items-center gap-2 border-b border-border/60 px-4 py-1.5 text-xs text-muted-foreground">{outsideCount} {outsideCount === 1 ? "item falls" : "items fall"} outside these dates.<button type="button" onClick={() => updateTripDates(outsideDays[0] < startDate ? outsideDays[0] : startDate, outsideDays[outsideDays.length - 1] > endDate ? outsideDays[outsideDays.length - 1] : endDate)} className="font-semibold text-primary hover:underline">Extend dates</button></p>}
 
-                      <div className="grid grid-cols-[54px_repeat(7,minmax(84px,1fr))]">
-                        <div className="relative" style={{ height: hourRows.length * HOUR_HEIGHT }}>
-                          {hourRows.map((hour, index) => <span key={hour} className="absolute right-2 -translate-y-1/2 text-[10px] text-muted-foreground" style={{ top: index * HOUR_HEIGHT }}>{formatHour(hour)}</span>)}
-                        </div>
-                        {weekDays.map((date) => {
-                          const iso = isoDay(date);
-                          const inTrip = isTripDay(iso);
-                          const segments = inTrip ? timedSegmentsByDay.get(iso) ?? [] : [];
-                          const isToday = iso === isoDay(new Date());
-                          const now = new Date();
-                          const nowMinutes = now.getHours() * 60 + now.getMinutes() - earliestScheduledHour * 60;
-                          return (
-                            <div
-                              key={`timeline-${iso}`}
-                              data-itinerary-day={iso}
-                              className={cn("relative border-l border-border/60", selectedDay === iso && "bg-primary/[0.025]", !inTrip && "cursor-not-allowed bg-secondary/30 opacity-35")}
-                              style={{ height: hourRows.length * HOUR_HEIGHT }}
-                              onClick={(event) => {
-                                if (!inTrip) return;
-                                const bounds = event.currentTarget.getBoundingClientRect();
-                                const rawMinutes = ((event.clientY - bounds.top) / HOUR_HEIGHT) * 60;
-                                const roundedMinutes = Math.max(0, Math.min((hourRows.length * 60) - 15, Math.round(rawMinutes / 15) * 15));
-                                const totalMinutes = earliestScheduledHour * 60 + roundedMinutes;
-                                setSelectedDay(iso);
-                                setSelectedTime(`${String(Math.floor(totalMinutes / 60)).padStart(2, "0")}:${String(totalMinutes % 60).padStart(2, "0")}`);
-                                setSelectedDraftKey(null);
-                              }}
-                            >
-                              {hourRows.map((hour, index) => <span key={hour} className="pointer-events-none absolute inset-x-0 border-t border-border/50" style={{ top: index * HOUR_HEIGHT }} />)}
-                              {inTrip && selectedDay === iso && selectedTimeTop >= 0 && <span className="pointer-events-none absolute inset-x-1 z-10 border-t-2 border-primary/60" style={{ top: selectedTimeTop }}><span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-primary" /></span>}
-                              {inTrip && isToday && nowMinutes >= 0 && nowMinutes <= hourRows.length * 60 && <span className="pointer-events-none absolute inset-x-0 z-20 border-t border-red-500" style={{ top: (nowMinutes / 60) * HOUR_HEIGHT }}><span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-red-500" /></span>}
-                              {segments.map((segment) => {
-                                const item = segment.item;
-                                const source = sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "");
-                                const top = ((segment.startMinute - earliestScheduledHour * 60) / 60) * HOUR_HEIGHT;
-                                const durationMinutes = Math.max(15, segment.endMinute - segment.startMinute);
-                                const height = Math.max(22, (durationMinutes / 60) * HOUR_HEIGHT);
-                                const mode = item.sourceType === "journey" ? sourceMap.get(`journey-${item.sourceId}`)?.journeyMode : undefined;
-                                const timeLabel = segment.isStart && segment.isEnd ? `${formatTime(item.startTime)}–${formatTime(item.endTime)}` : segment.isStart ? `${formatTime(item.startTime)} →` : segment.isEnd ? `→ ${formatTime(item.endTime)}` : "Continues";
-                                return <button key={`${item.key}-${iso}`} type="button" onPointerDown={(event) => moveTime(item, event)} onClick={(event) => { event.stopPropagation(); if (dragMoved.current) { dragMoved.current = false; return; } setSelectedDay(iso); setSelectedTime(segment.isStart ? item.startTime ?? "09:00" : minutesToTime(segment.startMinute)); setSelectedDraftKey(item.key); }} className={cn("absolute z-10 touch-none overflow-visible rounded-md border-l-[3px] px-1.5 py-1 text-left shadow-sm transition hover:brightness-95 active:cursor-grabbing", mode ? "text-white" : "border-primary bg-primary/90 text-primary-foreground", pinOf(item)?.time ? "cursor-pointer" : "cursor-grab active:cursor-grabbing", conflictKeys.has(item.key) && "ring-2 ring-amber-400", selectedDraftKey === item.key && "ring-2 ring-foreground/40 ring-offset-1", draggingKey === item.key && "z-30 scale-[1.02] opacity-80 shadow-lg")} style={{ top: Math.max(0, top), height, left: `calc(${(segment.lane / segment.lanes) * 100}% + 2px)`, width: `calc(${100 / segment.lanes}% - 4px)`, ...(mode ? { backgroundColor: journeyModeMeta(mode).color, borderLeftColor: "rgba(0,0,0,0.25)" } : {}) }} title={`${pinOf(item)?.time ? "Booked time — edit the travel to change it" : pinOf(item) ? "Booked day — drag to change the time" : "Drag to reschedule"} · ${formatDay(item.dayDate!)} ${formatTime(item.startTime)} to ${formatDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)} · ${source?.title ?? item.title ?? "Item"}`}>
-                                  {segment.isStart && <span role="slider" tabIndex={0} aria-label={`Adjust start for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.startTime)} aria-valuetext={`${formatDay(item.dayDate!)} ${formatTime(item.startTime)}`} onPointerDown={(event) => resizeTime(item, "start", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "start", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -top-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
-                                  <span className="flex items-center gap-0.5 truncate text-[10px] font-semibold">{pinOf(item) && <Pin className="h-2.5 w-2.5 flex-shrink-0" aria-label="Booked" />}{conflictKeys.has(item.key) && <AlertTriangle className="h-2.5 w-2.5 flex-shrink-0 text-amber-200" aria-label="Overlaps" />}<span className="truncate">{source?.title ?? item.title}</span></span><span className="block truncate text-[9px] opacity-85">{timeLabel}{source?.travelers?.length ? ` · ${source.travelers.join(", ")}` : ""}</span>
-                                  {segment.isEnd && <span role="slider" tabIndex={0} aria-label={`Adjust end for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.endTime, timeToMinutes(item.startTime) + 60)} aria-valuetext={`${formatDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)}`} onPointerDown={(event) => resizeTime(item, "end", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "end", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -bottom-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
-                                </button>;
-                              })}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>}
-
-                  {(notice || conflicts.length > 0) && (
-                    <div className="flex max-h-24 flex-shrink-0 flex-col gap-1 overflow-y-auto border-t border-border bg-card px-4 py-2 text-[11px]">
-                      {notice && <p role="status" className="flex items-center gap-1.5 text-foreground"><Pin className="h-3 w-3 flex-shrink-0 text-primary" />{notice}<button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="ml-auto rounded-full p-0.5 text-muted-foreground hover:bg-secondary"><X className="h-3 w-3" /></button></p>}
-                      {conflicts.slice(0, 4).map((conflict) => (
-                        <button key={`${conflict.a}-${conflict.b}`} type="button" onClick={() => { setSelectedDay(conflict.day); setSelectedDraftKey(conflict.b); }} className="flex items-start gap-1.5 text-left text-amber-700 hover:underline dark:text-amber-400">
-                          <AlertTriangle className="mt-px h-3 w-3 flex-shrink-0" />
-                          <span>{formatDay(conflict.day)}: <strong>{draftTitle(conflict.a)}</strong> overlaps <strong>{draftTitle(conflict.b)}</strong>{conflict.people ? ` for ${conflict.people.join(", ")}` : ""}</span>
-                        </button>
-                      ))}
-                      {conflicts.length > 4 && <p className="text-muted-foreground">+{conflicts.length - 4} more overlaps</p>}
-                    </div>
+            {loading ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  {!showsWholeTrip && timelineWidth > 0 && (
+                    <TripDayWindow days={tripDays} busyDays={itemsPerDay} start={firstVisibleDay} span={visibleDays} onSlide={(day, glide) => scroller?.scrollTo({ left: day * dayWidth, behavior: glide ? "auto" : "instant" })} />
                   )}
 
-                  {(!isLongTrip || showWeekTimeline) && <section className="flex-shrink-0 border-t border-border bg-card px-4 py-3">
-                    <div className="mb-2 flex min-w-0 items-center gap-2">
-                      <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold text-foreground">Add to {selectedDay ? formatDay(selectedDay) : "your itinerary"}</p><p className="text-[10px] text-muted-foreground">{formatTime(selectedTime)} · choose an activity, stay, or travel</p></div>
-                      {selectedDraft && <div className="flex flex-wrap items-center justify-end gap-1.5 rounded-lg bg-primary/5 px-2 py-1"><input type="date" min={startDate} max={endDate} value={selectedDraft.dayDate ?? ""} onChange={(event) => setDrafts((current) => current.map((item) => item.key === selectedDraft.key ? { ...item, dayDate: event.target.value || null, endDayDate: item.endDayDate && item.endDayDate >= event.target.value ? item.endDayDate : event.target.value || null } : item))} aria-label="Activity start date" className="w-[116px] bg-transparent text-[10px]" />{selectedDraft.scheduleType === "time" && <><input type="time" step={900} value={selectedDraft.startTime ?? ""} onChange={(event) => setDrafts((current) => current.map((item) => item.key === selectedDraft.key ? { ...item, startTime: event.target.value || null } : item))} aria-label="Activity start time" className="w-[74px] bg-transparent text-[10px]" /><span className="text-[10px] text-muted-foreground">to</span><input type="date" min={selectedDraft.dayDate ?? startDate} max={endDate} value={selectedDraft.endDayDate ?? selectedDraft.dayDate ?? ""} onChange={(event) => setDrafts((current) => current.map((item) => item.key === selectedDraft.key ? { ...item, endDayDate: event.target.value || null } : item))} aria-label="Activity end date" className="w-[116px] bg-transparent text-[10px]" /><input type="time" step={900} value={selectedDraft.endTime ?? ""} onChange={(event) => setDrafts((current) => current.map((item) => item.key === selectedDraft.key ? { ...item, endTime: event.target.value || null } : item))} aria-label="Activity end time" className="w-[74px] bg-transparent text-[10px]" /></>}<button type="button" onClick={() => { setDrafts((current) => current.filter((item) => item.key !== selectedDraft.key)); setSelectedDraftKey(null); }} aria-label="Remove selected itinerary item" className="rounded-full p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"><X className="h-3.5 w-3.5" /></button></div>}
-                    </div>
-                    <div className="flex gap-2 overflow-x-auto pb-1">
-                      {availableSources.map((source) => <button key={`${source.sourceType}-${source.sourceId}`} type="button" onClick={() => addSource(source)} className="flex max-w-44 flex-shrink-0 items-center gap-2 rounded-xl border border-border bg-background px-2.5 py-2 text-left shadow-xs hover:border-primary/30 hover:bg-primary/5"><span className={cn("flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg", source.scheduleType === "night" ? "bg-emerald-500/10 text-emerald-600" : source.journeyMode ? "" : "bg-primary/10 text-primary")} style={source.journeyMode ? { backgroundColor: `${journeyModeMeta(source.journeyMode).color}1a`, color: journeyModeMeta(source.journeyMode).color } : undefined}>{source.scheduleType === "night" ? <BedDouble className="h-3.5 w-3.5" /> : source.journeyMode ? (() => { const Icon = JOURNEY_ICONS[source.journeyMode]; return <Icon className="h-3.5 w-3.5" />; })() : <Plus className="h-3.5 w-3.5" />}</span><span className="min-w-0"><span className="block truncate text-xs font-medium text-foreground">{source.title}</span><span className="block text-[9px] text-muted-foreground">{source.scheduleType === "night" ? "Overnight" : source.defaultTime ? formatTime(source.defaultTime) : formatTime(selectedTime)}</span></span></button>)}
-                      {availableSources.length === 0 && <p className="py-2 text-xs text-muted-foreground">Everything is already on your itinerary.</p>}
-                    </div>
-                    <form onSubmit={(event) => { event.preventDefault(); addFreeform(); }} className="mt-2 flex min-w-0 gap-2"><input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="Add a meal, walk, reservation…" className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-2 text-xs outline-none focus:border-primary" /><button type="submit" disabled={!newTitle.trim()} className="flex-shrink-0 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-40">Add</button></form>
-                    {(error || dateError) && <div role="alert" className="mt-2 rounded-lg bg-destructive/10 px-2 py-1.5 text-xs text-destructive">{error || dateError}</div>}
-                  </section>}
+                  <div
+                    ref={setScroller}
+                    data-testid="itinerary-timeline"
+                    onScroll={(event) => trackScroll(event.currentTarget)}
+                    className="min-h-0 flex-1 snap-x snap-proximity overflow-auto overscroll-contain scroll-smooth bg-background/40"
+                    style={{ scrollPaddingLeft: GUTTER }}
+                  >
+                    <div className="grid w-max min-w-full" style={{ gridTemplateColumns: `${GUTTER}px repeat(${Math.max(1, tripDays.length)}, ${showsWholeTrip ? "minmax(0, 1fr)" : `${dayWidth}px`})`, ...(showsWholeTrip ? { width: "100%" } : {}) }}>
+                      <div ref={gridHeaderRef} className="sticky top-0 z-40 col-span-full grid grid-cols-subgrid border-b border-border bg-card">
+                        <span className="sticky left-0 z-10 bg-card" />
+                        {tripDays.map((iso, index) => {
+                          const date = parseIsoDay(iso);
+                          const isToday = iso === isoDay(new Date());
+                          return (
+                            <button key={iso} type="button" onClick={() => { setSelectedDay(iso); setSelectedDraftKey(null); }} aria-pressed={selectedDay === iso} aria-label={formatDay(iso)} className={cn("flex min-w-0 snap-start items-center justify-center gap-1.5 border-l border-border/60 py-1.5 text-muted-foreground hover:bg-secondary/60", selectedDay === iso && "bg-primary/5 text-primary")}>
+                              <span className="text-[11px] font-semibold uppercase tracking-wide">{date.toLocaleDateString("en-US", { weekday: "short" })}</span>
+                              <span className={cn("flex h-7 min-w-7 items-center justify-center rounded-full px-1 text-sm font-semibold", isToday ? "bg-primary text-primary-foreground" : selectedDay !== iso && "text-foreground")}>{index === firstVisibleDay || date.getDate() === 1 ? date.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : date.getDate()}</span>
+                            </button>
+                          );
+                        })}
+                        <span className="sticky left-0 z-10 flex items-center justify-end border-t border-border/60 bg-card pr-2 text-[10px] font-medium text-muted-foreground">Stay</span>
+                        {tripDays.map((iso) => (
+                          <div key={`night-${iso}`} className="relative min-h-8 min-w-0 space-y-0.5 border-l border-t border-border/60 bg-emerald-500/[0.04] p-1">
+                            <button type="button" onClick={() => { setSelectedDay(iso); setSelectedDraftKey(null); setTrayOpen(true); }} className="absolute inset-0" aria-label={`Select night of ${formatDay(iso)}`} />
+                            {(staysByDay.get(iso) ?? []).map((item) => {
+                              const title = sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.title ?? item.title ?? "Stay";
+                              return <button key={item.key} type="button" onClick={() => selectDraft(item, iso)} className={cn("relative block w-full truncate rounded-md bg-emerald-600 px-1.5 py-1 text-left text-[11px] font-medium text-white shadow-sm", selectedDraftKey === item.key && "ring-2 ring-foreground/40")} title={title}>{title}</button>;
+                            })}
+                          </div>
+                        ))}
+                      </div>
 
-                  <footer className="flex flex-shrink-0 items-center justify-between gap-3 border-t border-border/60 bg-card px-4 py-2.5"><span className="text-xs text-muted-foreground">{isDirty ? "Unsaved changes" : `${scheduledCount} items scheduled`}</span><div className="flex items-center gap-2">{isDirty && <button type="button" onClick={() => { setDrafts(savedDrafts); updateTripDates(savedStartDate, savedEndDate); }} className="rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground">Reset</button>}<button type="button" onClick={() => void save()} disabled={saving || !isDirty || Boolean(dateError)} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-sm disabled:opacity-40">{saving && <Loader2 className="h-3 w-3 animate-spin" />}Save itinerary</button></div></footer>
-                </>
-              )}
-            </div>
-          </aside>
-        </>,
+                      <div className="sticky left-0 z-30 col-start-1 row-start-2 bg-card" style={{ height: scale.height }}>
+                        {Array.from({ length: 24 }, (_, hour) => hour).map((hour) => {
+                          const run = quietHours.find(({ from }) => from === hour);
+                          const label = run ? `${formatTime(minutesToTime(run.from * 60))}–${formatTime(minutesToTime(run.to * 60))}` : "";
+                          if (run) return (
+                            <button key={hour} type="button" aria-expanded={showNight} aria-label={`${showNight ? "Fold away" : "Show"} quiet hours ${label}`} title={showNight ? "Fold away quiet hours" : "Show quiet hours"} onClick={() => setShowNight(!showNight)} className="absolute inset-x-0 flex items-center justify-end gap-0.5 whitespace-nowrap pr-1.5 text-[10px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground" style={{ top: scale.toY(hour * 60), height: FOLD_HEIGHT }}>
+                              <ChevronDown className={cn("h-3 w-3 flex-shrink-0 transition-transform", !showNight && "-rotate-90")} />{showNight ? formatHour(hour) : label}
+                            </button>
+                          );
+                          // The band already names the hour it ends on.
+                          if (foldedHours.some(({ from, to }) => hour > from && hour <= to)) return null;
+                          return <span key={hour} className={cn("absolute right-2 whitespace-nowrap text-[10px] text-muted-foreground", hour > 0 && "-translate-y-1/2")} style={{ top: scale.toY(hour * 60) }}>{formatHour(hour)}</span>;
+                        })}
+                      </div>
+                      <div aria-hidden="true" className="pointer-events-none relative row-start-2" style={{ gridColumn: "2 / -1" }}>
+                        {Array.from({ length: 23 }, (_, index) => index + 1)
+                          .filter((hour) => !foldedHours.some(({ from, to }) => hour > from && hour < to))
+                          .map((hour) => <span key={hour} className="absolute inset-x-0 border-t border-border/50" style={{ top: scale.toY(hour * 60) }} />)}
+                        {foldedHours.map((run) => <span key={run.from} className="absolute inset-x-0 bg-secondary/80" style={{ top: scale.toY(run.from * 60), height: FOLD_HEIGHT }} />)}
+                      </div>
+                      {tripDays.map((iso, dayNumber) => {
+                        const segments = timedSegmentsByDay.get(iso) ?? [];
+                        const now = new Date();
+                        const isToday = iso === isoDay(now);
+                        const nowMinutes = now.getHours() * 60 + now.getMinutes();
+                        return (
+                          <div
+                            key={`timeline-${iso}`}
+                            data-itinerary-day={iso}
+                            className={cn("relative min-w-0 border-l border-border/60", selectedDay === iso && "bg-primary/[0.03]")}
+                            style={{ height: scale.height, gridRow: 2, gridColumn: dayNumber + 2 }}
+                            onClick={(event) => {
+                              const rawMinute = pointerMinute(event.clientY, event.currentTarget.getBoundingClientRect().top);
+                              if (foldedHours.some(({ from, to }) => rawMinute >= from * 60 && rawMinute < to * 60)) {
+                                setShowNight(true);
+                                return;
+                              }
+                              setSelectedDay(iso);
+                              setSelectedTime(minutesToTime(Math.round(rawMinute / 15) * 15));
+                              setSelectedDraftKey(null);
+                              setTrayOpen(true);
+                              // With the side panel in view, a click is ready to type into.
+                              if (window.matchMedia("(min-width: 1024px)").matches) newTitleRef.current?.focus({ preventScroll: true });
+                            }}
+                          >
+                            {selectedDay === iso && !selectedDraft && <span className="pointer-events-none absolute inset-x-1 z-10 border-t-2 border-primary/60" style={{ top: selectedTimeTop }}><span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-primary" /></span>}
+                            {isToday && <span className="pointer-events-none absolute inset-x-0 z-20 border-t border-red-500" style={{ top: scale.toY(nowMinutes) }}><span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-red-500" /></span>}
+                      {segments.map((segment) => {
+                        const item = segment.item;
+                        const source = sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "");
+                        const top = scale.toY(segment.startMinute);
+                        const height = Math.max(22, scale.toY(segment.endMinute) - top);
+                        const mode = item.sourceType === "journey" ? sourceMap.get(`journey-${item.sourceId}`)?.journeyMode : undefined;
+                        const timeLabel = segment.isStart && segment.isEnd ? `${formatTime(item.startTime)}–${formatTime(item.endTime)}` : segment.isStart ? `${formatTime(item.startTime)} →` : segment.isEnd ? `→ ${formatTime(item.endTime)}` : "Continues";
+                        return <button key={`${item.key}-${iso}`} type="button" onPointerDown={(event) => moveTime(item, event)} onClick={(event) => { event.stopPropagation(); if (dragMoved.current) { dragMoved.current = false; return; } setSelectedTime(segment.isStart ? item.startTime ?? "09:00" : minutesToTime(segment.startMinute)); selectDraft(item, iso); }} className={cn("absolute z-10 flex touch-none flex-col items-stretch justify-start overflow-visible rounded-md border-l-[3px] px-1.5 py-1 text-left shadow-sm transition hover:brightness-95 active:cursor-grabbing", mode ? "text-white" : "border-primary bg-primary/90 text-primary-foreground", pinOf(item)?.time ? "cursor-pointer" : "cursor-grab active:cursor-grabbing", conflictKeys.has(item.key) && "ring-2 ring-amber-400", selectedDraftKey === item.key && "ring-2 ring-foreground/40 ring-offset-1", draggingKey === item.key && "z-30 scale-[1.02] opacity-80 shadow-lg")} style={{ top, height, left: `calc(${(segment.lane / segment.lanes) * 100}% + 2px)`, width: `calc(${100 / segment.lanes}% - 4px)`, ...(mode ? { backgroundColor: journeyModeMeta(mode).color, borderLeftColor: "rgba(0,0,0,0.25)" } : {}) }} title={`${pinOf(item)?.time ? "Booked time — edit the travel to change it" : pinOf(item) ? "Booked day — drag to change the time" : "Drag to reschedule"} · ${formatDay(item.dayDate!)} ${formatTime(item.startTime)} to ${formatDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)} · ${source?.title ?? item.title ?? "Item"}`}>
+                          {segment.isStart && <span role="slider" tabIndex={0} aria-label={`Adjust start for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.startTime)} aria-valuetext={`${formatDay(item.dayDate!)} ${formatTime(item.startTime)}`} onPointerDown={(event) => resizeTime(item, "start", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "start", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -top-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
+                          <span className="flex items-center gap-0.5 text-xs font-semibold leading-tight">{pinOf(item) && <Pin className="h-2.5 w-2.5 flex-shrink-0" aria-label="Booked" />}{conflictKeys.has(item.key) && <AlertTriangle className="h-2.5 w-2.5 flex-shrink-0 text-amber-200" aria-label="Overlaps" />}<span className={height >= 56 ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate"}>{source?.title ?? item.title}</span></span><span className={cn("block truncate text-[11px] opacity-90", height < 36 && "hidden")}>{timeLabel}{source?.travelers?.length ? ` · ${source.travelers.join(", ")}` : ""}</span>
+                          {segment.isEnd && <span role="slider" tabIndex={0} aria-label={`Adjust end for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.endTime, timeToMinutes(item.startTime) + 60)} aria-valuetext={`${formatDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)}`} onPointerDown={(event) => resizeTime(item, "end", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "end", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -bottom-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
+                        </button>;
+                      })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <section aria-label="Add and edit" className="flex flex-shrink-0 flex-col border-t border-border bg-card lg:w-80 lg:border-l lg:border-t-0">
+                  <button type="button" onClick={() => setTrayOpen((current) => !current)} aria-expanded={trayOpen} className="flex min-h-12 items-center gap-2 px-4 text-left text-xs font-semibold text-foreground lg:hidden">
+                    <span className="min-w-0 flex-1 truncate">{selectedDraft ? draftTitle(selectedDraft.key) : `Add to ${selectedDay ? formatShortDay(selectedDay) : "your itinerary"} · ${formatTime(selectedTime)}`}</span>
+                    {conflicts.length > 0 && <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400"><AlertTriangle className="h-3 w-3" />{conflicts.length}</span>}
+                    <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", !trayOpen && "rotate-180")} />
+                  </button>
+                  <div className={cn("max-h-[42dvh] min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pb-4 lg:flex lg:max-h-none lg:pt-4", trayOpen ? "flex" : "hidden")}>
+                    {selectedDraft && (() => {
+                      const pin = pinOf(selectedDraft);
+                      const field = "min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground disabled:opacity-60";
+                      const { key } = selectedDraft;
+                      return (
+                        <div className="flex flex-col gap-3 rounded-xl bg-secondary/60 p-3">
+                          <div className="flex items-start gap-2">
+                            <h3 className="min-w-0 flex-1 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{draftTitle(key)}</h3>
+                            <button type="button" onClick={() => setSelectedDraftKey(null)} aria-label="Finish editing" className="-mr-1 -mt-1 rounded-full p-1.5 text-muted-foreground hover:bg-card hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[11px] text-muted-foreground">{selectedDraft.scheduleType === "night" ? "Night of" : "Starts"}</span>
+                            <div className="flex gap-2">
+                              <input type="date" min={startDate} max={endDate} disabled={Boolean(pin)} value={selectedDraft.dayDate ?? ""} onChange={(event) => { const day = event.target.value || null; updateDraft(key, { dayDate: day, endDayDate: day && selectedDraft.endDayDate && selectedDraft.endDayDate >= day ? selectedDraft.endDayDate : day }); }} aria-label="Activity start date" className={field} />
+                              {selectedDraft.scheduleType === "time" && <input type="time" step={900} disabled={pin?.time} value={selectedDraft.startTime ?? ""} onChange={(event) => updateDraft(key, { startTime: event.target.value || null })} aria-label="Activity start time" className={field} />}
+                            </div>
+                          </div>
+                          {selectedDraft.scheduleType === "time" && <div className="flex flex-col gap-1">
+                            <span className="text-[11px] text-muted-foreground">Ends</span>
+                            <div className="flex gap-2">
+                              <input type="date" min={selectedDraft.dayDate ?? startDate} max={endDate} value={selectedDraft.endDayDate ?? selectedDraft.dayDate ?? ""} onChange={(event) => updateDraft(key, { endDayDate: event.target.value || null })} aria-label="Activity end date" className={field} />
+                              <input type="time" step={900} value={selectedDraft.endTime ?? ""} onChange={(event) => updateDraft(key, { endTime: event.target.value || null })} aria-label="Activity end time" className={field} />
+                            </div>
+                          </div>}
+                          {pin && <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Pin className="h-3 w-3 flex-shrink-0" />Booked. Edit the travel in your plan to change {pin.time ? "when it leaves" : "its day"}.</p>}
+                          <button type="button" onClick={() => { setDrafts((current) => current.filter((item) => item.key !== key)); setSelectedDraftKey(null); }} aria-label="Remove selected itinerary item" className="inline-flex items-center gap-1.5 self-start rounded-lg py-1 text-xs font-medium text-destructive hover:underline"><Trash2 className="h-3.5 w-3.5" />Remove from itinerary</button>
+                        </div>
+                      );
+                    })()}
+
+                    {conflicts.length > 0 && <div className="flex flex-col gap-1.5 text-xs">
+                      {conflicts.map((conflict) => (
+                        <button key={`${conflict.a}-${conflict.b}`} type="button" onClick={() => { setSelectedDay(conflict.day); setSelectedDraftKey(conflict.b); scrollToDay(conflict.day); }} className="flex items-start gap-1.5 text-left text-amber-700 hover:underline dark:text-amber-400">
+                          <AlertTriangle className="mt-0.5 h-3 w-3 flex-shrink-0" />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{formatShortDay(conflict.day)}: <strong>{draftTitle(conflict.a)}</strong> overlaps <strong>{draftTitle(conflict.b)}</strong>{conflict.people ? ` for ${conflict.people.join(", ")}` : ""}</span>
+                        </button>
+                      ))}
+                    </div>}
+
+                    <div className="flex flex-col gap-2">
+                      <h3 className="hidden text-sm font-semibold text-foreground lg:block">Add to {selectedDay ? formatShortDay(selectedDay) : "your itinerary"} · {formatTime(selectedTime)}</h3>
+                      <form onSubmit={(event) => { event.preventDefault(); addFreeform(); }} className="flex min-w-0 gap-2"><input ref={newTitleRef} aria-label="New itinerary item" value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="Add a meal, walk, reservation…" className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-2 text-xs outline-none focus:border-primary" /><button type="submit" disabled={!newTitle.trim()} className="flex-shrink-0 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-40">Add</button></form>
+                    </div>
+
+                    {[
+                      { label: "From your plan", items: availableSources.filter((source) => source.scheduleType === "time") },
+                      { label: selectedDay ? `Stay the night of ${formatShortDay(selectedDay)}` : "Stays", items: availableSources.filter((source) => source.scheduleType === "night") },
+                    ].filter((group) => group.items.length > 0).map((group) => (
+                      <div key={group.label} className="flex flex-col gap-1">
+                        <h4 className="text-xs font-medium text-muted-foreground">{group.label}</h4>
+                        {group.items.map((source) => (
+                          <button key={`${source.sourceType}-${source.sourceId}`} type="button" onClick={() => addSource(source)} className="-mx-2 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-primary/5">
+                            <span className={cn("flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg", source.scheduleType === "night" ? "bg-emerald-500/10 text-emerald-600" : source.journeyMode ? "" : "bg-primary/10 text-primary")} style={source.journeyMode ? { backgroundColor: `${journeyModeMeta(source.journeyMode).color}1a`, color: journeyModeMeta(source.journeyMode).color } : undefined}>{source.scheduleType === "night" ? <BedDouble className="h-3.5 w-3.5" /> : source.journeyMode ? (() => { const Icon = JOURNEY_ICONS[source.journeyMode]; return <Icon className="h-3.5 w-3.5" />; })() : <Plus className="h-3.5 w-3.5" />}</span>
+                            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-foreground">{source.title}</span>{source.detail && <span className="block truncate text-[11px] text-muted-foreground">{source.detail}</span>}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                    {availableSources.length === 0 && <p className="text-xs text-muted-foreground">Everything in this plan is scheduled.</p>}
+                  </div>
+                </section>
+              </div>
+            )}
+          </div>
+        </aside>,
         document.body,
       )}
     </>

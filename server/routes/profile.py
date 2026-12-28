@@ -24,21 +24,15 @@ def profile_setup():
     user = require_authenticated_user()
 
     payload = request.get_json(silent=True) or {}
-    account_type = to_nullable_string(payload.get("account_type")) or "traveler"
-    if account_type not in {"student", "traveler"}:
-        return jsonify({"error": "account_type must be student or traveler"}), 400
-
     bio = to_nullable_string(payload.get("bio"))
     college = to_nullable_string(payload.get("college"))
     profile_image_url = to_nullable_string(payload.get("profile_image_url"))
-    verified = account_type == "student"
 
     updated_user = update_user_settings(
         user_id=user["user_id"],
         bio=bio,
         college=college,
         profile_image_url=profile_image_url,
-        verified=verified,
     )
 
     return jsonify({"message": "profile updated", "user": updated_user}), 200

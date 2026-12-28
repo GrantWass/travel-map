@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { englishAddress } from "../../../../lib/english-place";
+
 // Resolves a Google Places autocomplete selection to coordinates.
 // One call per actual user selection — billed under Place Details Essentials
 // (10k free/month). The session token ties this to the earlier autocomplete
@@ -32,7 +34,7 @@ export async function GET(request: Request) {
   const timeoutId = setTimeout(() => controller.abort(), 4_000);
 
   try {
-    const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`, {
+    const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=en`, {
       method: "GET",
       headers,
       signal: controller.signal,
@@ -53,7 +55,7 @@ export async function GET(request: Request) {
         ? payload.location.longitude
         : null;
     const formattedAddress =
-      typeof payload.formattedAddress === "string" ? payload.formattedAddress : null;
+      typeof payload.formattedAddress === "string" ? englishAddress(payload.formattedAddress) : null;
 
     if (latitude === null || longitude === null) {
       return NextResponse.json({ error: "place has no location" }, { status: 502 });

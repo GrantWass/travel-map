@@ -45,7 +45,7 @@ export const LODGING_CARD_CONFIG: StopCardConfig = {
     expandedBorderClass: "border-emerald-400/50 bg-emerald-50/30 shadow-md shadow-emerald-400/5",
     expandedShadowClass: "shadow-emerald-400/5",
     noImageBorderClass: "border-border bg-emerald-50/30",
-    addressPillClass: "w-fit bg-secondary text-muted-foreground",
+    addressPillClass: "w-fit max-w-full bg-secondary text-muted-foreground",
     collapsedPhotoBorderClass: "border-l-3 border-l-emerald-400",
 };
 
@@ -57,7 +57,7 @@ export const ACTIVITY_CARD_CONFIG: StopCardConfig = {
     expandedBorderClass: "border-violet-400/50 bg-violet-50/30 shadow-md shadow-violet-400/5",
     expandedShadowClass: "shadow-violet-400/5",
     noImageBorderClass: "border-border bg-violet-50/30",
-    addressPillClass: "w-fit bg-secondary text-muted-foreground",
+    addressPillClass: "w-fit max-w-full bg-secondary text-muted-foreground",
     collapsedPhotoBorderClass: "border-l-3 border-l-violet-400",
 };
 
@@ -74,7 +74,7 @@ export function StopSection({
     const hasItems = Array.isArray(children) ? children.length > 0 : Boolean(children);
     if (!hasItems && !emptyMessage) return null;
     return (
-        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 max-w-full flex-col gap-3">
             <h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-muted-foreground">
                 {title}
             </h3>
@@ -129,7 +129,7 @@ export default function StopItemCard({
                     }
                 }}
                 className={cn(
-                    "w-full cursor-pointer rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35",
+                    "w-full min-w-0 [overflow-wrap:anywhere] cursor-pointer rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35",
                     config.noImageBorderClass,
                 )}
             >
@@ -138,11 +138,11 @@ export default function StopItemCard({
                         {config.fallbackIcon}
                     </div>
                     <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-foreground break-words">{item.title}</p>
+                        <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">{item.title}</p>
                         {addressLabel && (
                             <span className={cn("mt-0.5 flex items-start gap-1 rounded-full px-2 py-0.5 text-xs", config.addressPillClass)}>
                                 <MapPin className="mt-0.5 h-3 w-3 flex-shrink-0" />
-                                <span className="min-w-0 break-words">{addressLabel}</span>
+                                <span className="min-w-0 [overflow-wrap:anywhere]">{addressLabel}</span>
                             </span>
                         )}
                     </div>
@@ -165,7 +165,7 @@ export default function StopItemCard({
                 }
             }}
             className={cn(
-                "w-full cursor-pointer rounded-xl border text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35",
+                "w-full min-w-0 [overflow-wrap:anywhere] cursor-pointer rounded-xl border text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35",
                 isExpanded
                     ? config.expandedBorderClass
                     : cn("border-border hover:shadow-sm hover:-translate-y-px", config.noImageBorderClass, hasImage && config.collapsedPhotoBorderClass),
@@ -173,8 +173,8 @@ export default function StopItemCard({
         >
             {isExpanded ? (
                 <div className="flex flex-col gap-3 p-3">
-                    <div className="flex items-center justify-between">
-                        <p className="text-sm font-medium text-foreground">{item.title}</p>
+                    <div className="flex items-start justify-between gap-2">
+                        <p className="min-w-0 text-sm font-medium text-foreground">{item.title}</p>
                         <ChevronUp className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
                     </div>
                     {hasImage && (
@@ -209,9 +209,9 @@ export default function StopItemCard({
                     )}
                     <div className="flex flex-col gap-1.5">
                         {addressLabel && (
-                            <span className={cn("inline-flex max-w-[60%] flex-shrink-0 items-start gap-1 rounded-full px-2 py-0.5 text-xs break-words whitespace-normal", config.addressPillClass)}>
+                            <span className={cn("inline-flex max-w-full flex-shrink-0 items-start gap-1 rounded-full px-2 py-0.5 text-xs [overflow-wrap:anywhere] whitespace-normal", config.addressPillClass)}>
                                 <MapPin className="mt-0.5 h-3 w-3 flex-shrink-0" />
-                                <span className="min-w-0 break-words whitespace-normal">{addressLabel}</span>
+                                <span className="min-w-0 [overflow-wrap:anywhere] whitespace-normal">{addressLabel}</span>
                             </span>
                         )}
                         {costLabel && !hasImage && (
@@ -228,7 +228,7 @@ export default function StopItemCard({
                     </div>
                     {actions && (
                         <div
-                            className="flex items-center gap-1 border-t border-border pt-2"
+                            className="flex min-w-0 flex-wrap items-center gap-1 border-t border-border pt-2"
                             onClick={(e) => e.stopPropagation()}
                             onKeyDown={(e) => e.stopPropagation()}
                         >
@@ -242,11 +242,11 @@ export default function StopItemCard({
                         <Image src={thumbnailUrl!} alt={item.title || config.label} fill sizes="48px" className="object-cover" />
                     </div>
                     <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-foreground break-words">{item.title}</p>
+                        <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">{item.title}</p>
                         {addressLabel && (
                             <span className={cn("mt-0.5 flex items-start gap-1 rounded-full px-2 py-0.5 text-xs", config.addressPillClass)}>
                                 <MapPin className="mt-0.5 h-3 w-3 flex-shrink-0" />
-                                <span className="min-w-0 break-words">{addressLabel}</span>
+                                <span className="min-w-0 [overflow-wrap:anywhere]">{addressLabel}</span>
                             </span>
                         )}
                     </div>

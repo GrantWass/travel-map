@@ -2,7 +2,7 @@
 
 > A social travel planning app where real travelers share trip stories, activities, and lodging on an interactive map. Designed to help students and independent travelers plan affordable trips using peer experiences instead of expensive packaged tours.
 
-Travela is a web application at https://travel-map-nine.vercel.app. Users can browse public trips pinned on a live interactive map, search by destination, activity, tag, or cost, and save activities and lodgings to personal plans. Accounts can be traveler or student type; students can connect with university peers.
+Travela is a web application at https://travel-map-nine.vercel.app. Users can browse public trips pinned on a live interactive map, search by destination, activity, tag, or cost, and save activities and lodgings to personal plans. Anyone with an account can log trips and plan with friends.
 
 ## Core Features
 
@@ -11,7 +11,7 @@ Travela is a web application at https://travel-map-nine.vercel.app. Users can br
 - [Save to Plans](https://travel-map-nine.vercel.app): Bookmark activities and lodgings from any trip into your personal plan.
 - [Create a Trip](https://travel-map-nine.vercel.app/trips): Post your own trip with activities, lodgings, costs, photos, and map locations.
 - [View Profiles](https://travel-map-nine.vercel.app): See a traveler's bio, school, and full trip history.
-- [Sign Up](https://travel-map-nine.vercel.app/signup): Join as a traveler or student. Students can connect with their university community.
+- [Sign Up](https://travel-map-nine.vercel.app/signup): Create an account to save plans, collaborate with friends, and log trips.
 
 ## About
 

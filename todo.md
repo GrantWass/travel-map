@@ -29,6 +29,9 @@
 - ^^^ same with trip_service.py
 
 ### Platform
+- Plan editor invites use a copyable link. Recipients sign in and accept the invite to edit the plan.
+- Automated SMS exists for friend invites via AWS SNS. Plan editor invites use the link flow.
+- Supabase sends password-reset email. Add automated plan invite email later.
 - Get a domain
 - Better auth work
   - Email verification?

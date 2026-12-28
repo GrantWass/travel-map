@@ -5,7 +5,6 @@ const MAP_MARKER_TITLE_MAX_CHARS = 20;
 const MARKER_ACTIVE_BORDER_COLOR = "#d4a055";
 const MARKER_POPUP_BADGE_COLOR = "#d97706";
 const MARKER_PRIMARY_COLOR = "white";
-const MARKER_SECONDARY_COLOR = "gray";
 const MARKER_SHADOW = "rgba(0,0,0,0.4)";
 const MARKER_GRADIENT_OVERLAY = "linear-gradient(transparent, rgba(0,0,0,0.85))";
 
@@ -40,7 +39,8 @@ const OPTIMIZER_HOST_SUFFIXES = ["amazonaws.com", "images.unsplash.com", "placeh
 // full-size stored image when possible; other hosts fall back to the raw URL.
 function markerImageUrl(raw: string): string {
     const url = sanitizeImageUrl(raw);
-    if (!url || url.startsWith("/")) {
+    if (!url || url === "/placeholder-trip.svg") return "";
+    if (url.startsWith("/")) {
         return url;
     }
     try {
@@ -96,13 +96,23 @@ function truncateTripMarkerTitle(value: string, maxLength: number): string {
     return `${trimmed.slice(0, Math.max(maxLength - 3, 1)).trimEnd()}...`;
 }
 
+function glyphMarker(className: string, glyph: (size: number) => string, size: number): L.DivIcon {
+    return L.divIcon({
+        className,
+        html: glyph(size),
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+    });
+}
+
 export function createTripIcon(trip: Trip, isActive: boolean): L.DivIcon {
 
     const safeAltTitle = escapeHtml(trip.title);
     const safeLabelTitle = escapeHtml(truncateTripMarkerTitle(trip.title, MAP_MARKER_TITLE_MAX_CHARS));
     const imageUrl = markerImageUrl(trip.thumbnail_url || "");
-    const hasImage = imageUrl.length > 0;
-        const size = hasImage ? (isActive ? 80 : 64) : (isActive ? 56 : 44);
+    if (!imageUrl) return glyphMarker("photo-marker", activityGlyphSvg, isActive ? 38 : 32);
+
+    const size = isActive ? 80 : 64;
     return L.divIcon({
         className: "photo-marker",
         html: `
@@ -115,7 +125,7 @@ export function createTripIcon(trip: Trip, isActive: boolean): L.DivIcon {
         background:${MARKER_PRIMARY_COLOR};
         display:flex;align-items:center;justify-content:center;
         ">
-        ${hasImage ? `<img
+        <img
             src="${imageUrl}"
             alt="${safeAltTitle}"
             ${MARKER_IMG_ATTRS}
@@ -125,7 +135,7 @@ export function createTripIcon(trip: Trip, isActive: boolean): L.DivIcon {
             position:absolute;left:0;right:0;bottom:0;padding:4px 6px;
             background:${MARKER_GRADIENT_OVERLAY};
             color:${MARKER_PRIMARY_COLOR};font-size:10px;font-weight:600;font-family:system-ui,sans-serif;
-        ">${safeLabelTitle}</div>` : activityGlyphSvg(Math.max(Math.round(size * 0.62), 14))}
+        ">${safeLabelTitle}</div>
         </div>
     </div>
     `,
@@ -140,8 +150,7 @@ export function createClusterIcon(trip: Trip, count: number): L.DivIcon {
     const safeAltTitle = escapeHtml(trip.title);
     const safeLabelTitle = escapeHtml(truncateTripMarkerTitle(trip.title, MAP_MARKER_TITLE_MAX_CHARS));
     const imageUrl = markerImageUrl(trip.thumbnail_url || "");
-    const hasImage = imageUrl.length > 0;
-    const size = CLUSTER_SIZE;
+    const size = imageUrl ? CLUSTER_SIZE : 48;
 
     const countBadge = `<div style="
         position:absolute;top:-6px;right:-6px;
@@ -156,27 +165,19 @@ export function createClusterIcon(trip: Trip, count: number): L.DivIcon {
         className: "cluster-photo-marker",
         html: `
 <div style="width:${size}px;height:${size}px;position:relative;cursor:pointer;">
-    <div style="
+    ${imageUrl ? `<div style="
         position:relative;width:100%;height:100%;border-radius:12px;overflow:hidden;
         border:2.5px solid ${MARKER_POPUP_BADGE_COLOR};
         box-shadow:0 4px 20px ${MARKER_SHADOW};
         background:${MARKER_PRIMARY_COLOR};
     ">
-        ${hasImage
-            ? `<img src="${imageUrl}" alt="${safeAltTitle}" ${MARKER_IMG_ATTRS} style="display:block;width:100%;height:100%;object-fit:cover;" />
-               <div style="
-                   position:absolute;left:0;right:0;bottom:0;padding:4px 6px;
-                   background:${MARKER_GRADIENT_OVERLAY};
-                   color:${MARKER_PRIMARY_COLOR};font-size:10px;font-weight:600;font-family:system-ui,sans-serif;
-               ">${safeLabelTitle}</div>`
-            : `<div style="
-                   display:flex;align-items:center;justify-content:center;
-                   width:100%;height:100%;padding:4px;
-                   color:#6b7280;font-size:10px;font-weight:600;font-family:system-ui,sans-serif;
-                   text-align:center;
-               ">${safeLabelTitle}</div>`
-        }
-    </div>
+        <img src="${imageUrl}" alt="${safeAltTitle}" ${MARKER_IMG_ATTRS} style="display:block;width:100%;height:100%;object-fit:cover;" />
+        <div style="
+            position:absolute;left:0;right:0;bottom:0;padding:4px 6px;
+            background:${MARKER_GRADIENT_OVERLAY};
+            color:${MARKER_PRIMARY_COLOR};font-size:10px;font-weight:600;font-family:system-ui,sans-serif;
+        ">${safeLabelTitle}</div>
+    </div>` : activityGlyphSvg(size)}
     ${countBadge}
 </div>`,
         iconSize: [size, size],
@@ -187,7 +188,8 @@ export function createClusterIcon(trip: Trip, count: number): L.DivIcon {
 export function createActivityIcon(activity: TripActivity, isActive: boolean): L.DivIcon {
     const safeTitle = escapeHtml(activity.title || "Activity");
     const imageUrl = markerImageUrl(activity.thumbnail_url || "");
-    const hasImage = imageUrl.length > 0;
+    if (!imageUrl) return glyphMarker("activity-marker", activityGlyphSvg, isActive ? 38 : 32);
+
     const size = isActive ? 56 : 48;
 
     return L.divIcon({
@@ -195,21 +197,16 @@ export function createActivityIcon(activity: TripActivity, isActive: boolean): L
         html: `
     <div style="
         width:${size}px;height:${size}px;border-radius:50%;overflow:hidden;
-        border:${isActive ? `3px solid ${MARKER_ACTIVE_BORDER_COLOR}` : `2px solid ${MARKER_PRIMARY_COLOR}`};
-        box-shadow:0 2px 12px ${MARKER_SHADOW};cursor:pointer;background:${MARKER_PRIMARY_COLOR};
+        border:${isActive ? `3px solid ${MARKER_ACTIVE_BORDER_COLOR}` : "none"};
+        box-shadow:0 2px 12px ${MARKER_SHADOW};cursor:pointer;
         position:relative;
     ">
-        ${hasImage ? `<img
+        <img
         src="${imageUrl}"
         alt="${safeTitle}"
         ${MARKER_IMG_ATTRS}
         style="width:100%;height:100%;object-fit:cover;"
-        />` : `<div style="
-        position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-        display:flex;align-items:center;justify-content:center;
-        " aria-hidden="true">
-            ${activityGlyphSvg(Math.max(Math.round(size * 0.62), 14))}
-        </div>`}
+        />
     </div>
     `,
         iconSize: [size, size],
@@ -219,31 +216,10 @@ export function createActivityIcon(activity: TripActivity, isActive: boolean): L
 
 export function createLodgingIcon(lodging: TripLodging, isActive: boolean): L.DivIcon {
     const imageUrl = markerImageUrl(lodging.thumbnail_url || "");
-    const hasImage = imageUrl.length > 0;
+    if (!imageUrl) return glyphMarker("lodging-marker", lodgingGlyphSvg, isActive ? 38 : 32);
+
     const size = isActive ? 56 : 48;
     const safeTitle = escapeHtml(lodging.title || "Stay");
-    const borderColor = isActive ? MARKER_ACTIVE_BORDER_COLOR : MARKER_PRIMARY_COLOR;
-    const iconPx = Math.max(Math.round(size * 0.62), 14);
-
-    const houseGlyph = lodgingGlyphSvg(iconPx);
-
-    // No photo: clean circular badge with an amber house glyph, matching the
-    // activity pin's style.
-    if (!hasImage) {
-        return L.divIcon({
-            className: "lodging-marker",
-            html: `
-    <div style="
-        width:${size}px;height:${size}px;border-radius:50%;overflow:hidden;
-        border:${isActive ? `3px solid ${borderColor}` : `2px solid ${borderColor}`};
-        box-shadow:0 2px 12px ${MARKER_SHADOW};cursor:pointer;background:${MARKER_PRIMARY_COLOR};
-        position:relative;display:flex;align-items:center;justify-content:center;
-    " aria-hidden="true">${houseGlyph}</div>
-    `,
-            iconSize: [size, size],
-            iconAnchor: [size / 2, size / 2],
-        });
-    }
 
     return L.divIcon({
         className: "lodging-marker",
@@ -251,10 +227,10 @@ export function createLodgingIcon(lodging: TripLodging, isActive: boolean): L.Di
     <div style="width:${size}px;height:${size}px;position:relative;cursor:pointer;">
         <div style="
         position:absolute;inset:0;border-radius:50%;overflow:hidden;
-        border:${isActive ? `3px solid ${borderColor}` : `2px solid ${borderColor}`};
-        background:${MARKER_PRIMARY_COLOR};box-shadow:0 2px 12px ${MARKER_SHADOW};
+        border:${isActive ? `3px solid ${MARKER_ACTIVE_BORDER_COLOR}` : "none"};
+        box-shadow:0 2px 12px ${MARKER_SHADOW};
         "><img src="${imageUrl}" alt="${safeTitle}" ${MARKER_IMG_ATTRS} style="display:block;width:100%;height:100%;object-fit:cover;" /></div>
-        <div style="position:absolute;right:-3px;bottom:-3px;width:20px;height:20px;border-radius:50%;background:#059669;border:2px solid ${MARKER_PRIMARY_COLOR};display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px ${MARKER_SHADOW};">${stayBadgeSvg()}</div>
+        <div style="position:absolute;right:-3px;bottom:-3px;width:20px;height:20px;border-radius:50%;background:#059669;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px ${MARKER_SHADOW};">${stayBadgeSvg()}</div>
     </div>
     `,
         iconSize: [size, size],

@@ -3,11 +3,9 @@
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
+import { sanitizeNextPath } from "@/lib/auth-navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { supabase } from "@/lib/supabase";
-
-const AUTH_ROUTES = new Set(["/signup"]);
-const STUDENT_ONLY_ROUTES = new Set(["/trips"]);
 
 export default function AuthBootstrap({ children }: { children: React.ReactNode }) {
     const router = useRouter();
@@ -39,6 +37,8 @@ export default function AuthBootstrap({ children }: { children: React.ReactNode 
                 useAuthStore.getState().clearAuthState();
                 return;
             }
+            // Signup handles session hydration after the account profile exists.
+            if (window.location.pathname === "/signup") return;
             if (session?.access_token && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) {
                 void useAuthStore.getState().refreshSession();
             }
@@ -47,26 +47,11 @@ export default function AuthBootstrap({ children }: { children: React.ReactNode 
     }, []);
 
     useEffect(() => {
-        if (!isHydratedFromCache) {
-            return;
+        if (isHydratedFromCache && status === "authenticated" && pathname === "/signup") {
+            const next = new URLSearchParams(window.location.search).get("next");
+            router.replace(sanitizeNextPath(next));
         }
-
-        const isAuthRoute = AUTH_ROUTES.has(pathname);
-        const isStudentOnlyRoute = STUDENT_ONLY_ROUTES.has(pathname);
-
-        if (status === "loading") {
-            return;
-        }
-
-        if (status === "authenticated" && isAuthRoute) {
-            router.replace("/");
-            return;
-        }
-
-        if (status === "authenticated" && isStudentOnlyRoute && !Boolean(user?.verified)) {
-            router.replace("/");
-        }
-    }, [isHydratedFromCache, pathname, router, status, user?.verified]);
+    }, [isHydratedFromCache, pathname, router, status]);
 
     useEffect(() => {
         if (status !== "authenticated" || !user?.user_id) {

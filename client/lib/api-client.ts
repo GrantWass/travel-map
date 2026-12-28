@@ -8,6 +8,8 @@ import type {
   Trip,
   TripCollaborator,
   FriendshipRecord,
+  TripActivity,
+  TripLodging,
   FriendshipsResponse,
   UserProfileResponse,
 } from "@/lib/api-types";
@@ -136,7 +138,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (method === "GET") {
     _inflight.set(path, promise);
-    promise.finally(() => _inflight.delete(path));
+    void promise.then(() => _inflight.delete(path), () => _inflight.delete(path));
   }
 
   return promise;
@@ -162,18 +164,6 @@ export async function logoutSession(): Promise<void> {
 }
 
 // --- Profile ---
-
-export async function createProfileSetup(payload: {
-  account_type: "student" | "traveler";
-  bio?: string;
-  college?: string;
-  profile_image_url?: string;
-}) {
-  return requestJson<{ message: string }>("/profile/setup", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
 
 export async function updateProfileSettings(payload: {
   name?: string;
@@ -490,6 +480,19 @@ export interface PlanCollectionDetail {
   end_date: string | null;
 }
 
+export interface SharedPlanCollection {
+  collection_id: number;
+  name: string;
+  owner_name: string | null;
+}
+
+export interface PlanEditor {
+  user_id: number;
+  name: string | null;
+}
+
+type SharedStopDetails = { trip_title: string | null; trip_thumbnail: string | null };
+
 interface SavedPlans {
   saved_activity_ids: number[];
   saved_lodging_ids: number[];
@@ -498,17 +501,55 @@ interface SavedPlans {
   journeys?: PlanJourney[];
   collections: string[];
   collection_details?: PlanCollectionDetail[];
+  shared_collections?: SharedPlanCollection[];
+  shared_activity_stops?: (TripActivity & SharedStopDetails)[];
+  shared_lodging_stops?: (TripLodging & SharedStopDetails)[];
 }
 
-export async function getSavedPlans(): Promise<SavedPlans> {
-  return requestJson<SavedPlans>("/users/me/plans", { method: "GET" });
+function planPath(path: string, sharedCollectionId?: number): string {
+  return `/users/me/plans${path}${sharedCollectionId === undefined ? "" : `?shared_collection=${sharedCollectionId}`}`;
+}
+
+export async function getPlanEditors(collectionName: string) {
+  return requestJson<{ editors: PlanEditor[] }>(
+    `/users/me/plans/collaborators?collection_name=${encodeURIComponent(collectionName)}`,
+  );
+}
+
+export async function updatePlanEditorInvite(
+  collectionName: string,
+  action: { token: string; previous_token?: string; replace?: boolean } | { cancel: true },
+) {
+  return requestJson<{ pending: boolean; created: boolean; reusable: boolean }>("/users/me/plans/editor-invite", {
+    method: "cancel" in action ? "DELETE" : "POST",
+    body: JSON.stringify({ collection_name: collectionName, ...action }),
+  });
+}
+
+export async function acceptPlanEditorInvite(token: string) {
+  return requestJson<{ joined: true }>("/users/me/plans/editor-invite/accept", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function updatePlanEditor(collectionName: string, userId: number, method: "POST" | "DELETE") {
+  return requestJson<{ editors: PlanEditor[] }>("/users/me/plans/collaborators", {
+    method,
+    body: JSON.stringify({ collection_name: collectionName, user_id: userId }),
+  });
+}
+
+export async function getSavedPlans(sharedCollectionId?: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(planPath("", sharedCollectionId), { method: "GET" });
 }
 
 export async function toggleSavedActivity(
   activityId: number,
   collectionName?: string | null,
+  sharedCollectionId?: number,
 ): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/activities/${activityId}`, {
+  return requestJson<SavedPlans>(planPath(`/activities/${activityId}`, sharedCollectionId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ collection_name: collectionName ?? null }),
@@ -518,8 +559,9 @@ export async function toggleSavedActivity(
 export async function toggleSavedLodging(
   lodgeId: number,
   collectionName?: string | null,
+  sharedCollectionId?: number,
 ): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/lodgings/${lodgeId}`, {
+  return requestJson<SavedPlans>(planPath(`/lodgings/${lodgeId}`, sharedCollectionId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ collection_name: collectionName ?? null }),
@@ -593,8 +635,8 @@ export async function addCustomPlanItem(payload: {
   latitude?: number | null;
   longitude?: number | null;
   thumbnail_url?: string | null;
-}): Promise<SavedPlans> {
-  return requestJson<SavedPlans>("/users/me/plans/custom-items", {
+}, sharedCollectionId?: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(planPath("/custom-items", sharedCollectionId), {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -613,15 +655,16 @@ export async function updateCustomPlanItem(
     longitude?: number | null;
     thumbnail_url?: string | null;
   },
+  sharedCollectionId?: number,
 ): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/custom-items/${customItemId}`, {
+  return requestJson<SavedPlans>(planPath(`/custom-items/${customItemId}`, sharedCollectionId), {
     method: "PUT",
     body: JSON.stringify(payload),
   });
 }
 
-export async function deleteCustomPlanItem(customItemId: number): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/custom-items/${customItemId}`, {
+export async function deleteCustomPlanItem(customItemId: number, sharedCollectionId?: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(planPath(`/custom-items/${customItemId}`, sharedCollectionId), {
     method: "DELETE",
   });
 }
@@ -689,17 +732,17 @@ export interface PlanJourney {
 
 export type PlanJourneyPayload = Partial<Omit<PlanJourney, "journey_id">>;
 
-export async function addPlanJourney(payload: PlanJourneyPayload): Promise<SavedPlans> {
-  return requestJson<SavedPlans>("/users/me/plans/journeys", { method: "POST", body: JSON.stringify(payload) });
+export async function addPlanJourney(payload: PlanJourneyPayload, sharedCollectionId?: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(planPath("/journeys", sharedCollectionId), { method: "POST", body: JSON.stringify(payload) });
 }
 
 /** Edits a journey; pass only `collection_name` to move it to another plan. */
-export async function updatePlanJourney(journeyId: number, payload: PlanJourneyPayload): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/journeys/${journeyId}`, { method: "PUT", body: JSON.stringify(payload) });
+export async function updatePlanJourney(journeyId: number, payload: PlanJourneyPayload, sharedCollectionId?: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(planPath(`/journeys/${journeyId}`, sharedCollectionId), { method: "PUT", body: JSON.stringify(payload) });
 }
 
-export async function deletePlanJourney(journeyId: number): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/journeys/${journeyId}`, { method: "DELETE" });
+export async function deletePlanJourney(journeyId: number, sharedCollectionId?: number): Promise<SavedPlans> {
+  return requestJson<SavedPlans>(planPath(`/journeys/${journeyId}`, sharedCollectionId), { method: "DELETE" });
 }
 
 // ── Route estimates ──────────────────────────────────────────────────────────
@@ -790,14 +833,15 @@ export interface PlanItineraryItem {
 export type PlanItineraryDraftItem = Omit<PlanItineraryItem, "plan_itinerary_item_id" | "position">;
 
 export interface PlanItinerary {
+  revision?: string;
   items: PlanItineraryItem[];
   start_date: string | null;
   end_date: string | null;
 }
 
-export async function getPlanItinerary(collectionName: string): Promise<PlanItinerary> {
+export async function getPlanItinerary(collectionName: string, sharedCollectionId?: number): Promise<PlanItinerary> {
   return requestJson<PlanItinerary>(
-    `/users/me/plans/collections/${encodeURIComponent(collectionName)}/itinerary`,
+    planPath(`/collections/${encodeURIComponent(collectionName)}/itinerary`, sharedCollectionId),
   );
 }
 
@@ -806,10 +850,12 @@ export async function savePlanItinerary(
   items: PlanItineraryDraftItem[],
   startDate: string | null,
   endDate: string | null,
+  sharedCollectionId?: number,
+  revision?: string,
 ): Promise<PlanItinerary> {
   return requestJson<PlanItinerary>(
-    `/users/me/plans/collections/${encodeURIComponent(collectionName)}/itinerary`,
-    { method: "PUT", body: JSON.stringify({ items, start_date: startDate, end_date: endDate }) },
+    planPath(`/collections/${encodeURIComponent(collectionName)}/itinerary`, sharedCollectionId),
+    { method: "PUT", body: JSON.stringify({ items, start_date: startDate, end_date: endDate, revision }) },
   );
 }
 
@@ -817,6 +863,9 @@ export async function savePlanItinerary(
 // ── Plan sharing ─────────────────────────────────────────────────────────────
 
 export interface SharedPlanStop {
+  /** Matches an itinerary item to its stop. */
+  source_type?: PlanItinerarySourceType;
+  source_id?: number;
   title: string | null;
   address: string | null;
   thumbnail_url: string | null;
@@ -864,8 +913,9 @@ export async function updatePlanCollectionDates(
   collectionName: string,
   startDate: string | null,
   endDate: string | null,
+  sharedCollectionId?: number,
 ): Promise<SavedPlans> {
-  return requestJson<SavedPlans>("/users/me/plans/collection-dates", {
+  return requestJson<SavedPlans>(planPath("/collection-dates", sharedCollectionId), {
     method: "PATCH",
     body: JSON.stringify({ collection_name: collectionName, start_date: startDate, end_date: endDate }),
   });

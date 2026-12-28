@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from contextvars import ContextVar
 import time
 
 import psycopg2
@@ -26,8 +27,25 @@ def _get_pool() -> pool.ThreadedConnectionPool:
     return _pool
 
 
+_transaction_cursor = ContextVar("transaction_cursor", default=None)
+
+
+@contextmanager
+def use_transaction_cursor(cursor):
+    token = _transaction_cursor.set(cursor)
+    try:
+        yield
+    finally:
+        _transaction_cursor.reset(token)
+
+
 @contextmanager
 def get_cursor(*, commit: bool = False):
+    cursor = _transaction_cursor.get()
+    if cursor is not None:
+        yield cursor
+        return
+
     p = _get_pool()
 
     # psycopg2's ThreadedConnectionPool raises PoolError immediately when all
