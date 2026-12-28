@@ -11,7 +11,7 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { useTripMapStore } from "@/stores/trip-map-store";
 import type { TripActivity, TripLodging, Trip } from "@/lib/api-types";
 import type { MapBounds, PlanJourney } from "@/lib/api-client";
-import { hasRouteCoordinates, journeyModeMeta, journeyTitle } from "@/lib/journeys";
+import { TRAVEL_COLOR, hasRouteCoordinates, journeyModeMeta, journeyTitle } from "@/lib/journeys";
 import { createTripIcon, createClusterIcon, createActivityIcon, createLodgingIcon } from "@/components/map-icons";
 
 interface MapViewProps {
@@ -582,7 +582,7 @@ export default function MapView({
             const origin: [number, number] = [journey.origin_latitude, journey.origin_longitude];
             const destination: [number, number] = [journey.destination_latitude, journey.destination_longitude];
             const line = L.polyline(unwrapPoints([origin, destination], map.getCenter().lng), {
-                color: journeyModeMeta(journey.mode).color,
+                color: TRAVEL_COLOR,
                 weight: 4,
                 opacity: 0.85,
                 dashArray: "8 8",

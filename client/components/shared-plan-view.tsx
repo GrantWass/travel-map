@@ -7,7 +7,7 @@ import { ArrowRight, BedDouble, CalendarRange, MapPin, Notebook, Plane } from "l
 
 import type { SharedPlan } from "@/lib/api-client";
 import { JOURNEY_ICONS } from "@/components/journey-form";
-import { journeyDirectionsUrl, journeyModeMeta, journeySummary, journeyTitle, sortJourneys } from "@/lib/journeys";
+import { TRAVEL_COLOR, journeyDirectionsUrl, journeyModeMeta, journeySummary, journeyTitle, sortJourneys } from "@/lib/journeys";
 import WebsiteChip from "@/components/website-chip";
 import CostBadge from "@/components/cost-badge";
 import { formatAddress, formatFlightPrice } from "@/lib/utils";
@@ -173,7 +173,7 @@ export default function SharedPlanView({ plan }: { plan: SharedPlan }) {
                                                 .join(" · ");
                                             return (
                                                 <article key={journey.journey_id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-xl border border-border bg-secondary/50 p-3">
-                                                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${meta.color}1a`, color: meta.color }}><Icon className="h-5 w-5" /></div>
+                                                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${TRAVEL_COLOR}1a`, color: TRAVEL_COLOR }}><Icon className="h-5 w-5" /></div>
                                                     <div className="min-w-0 flex-1">
                                                         <p className="text-sm font-medium text-foreground">{journeyTitle(journey)}</p>
                                                         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{[meta.label, summary].filter(Boolean).join(" · ")}</p>
@@ -181,7 +181,7 @@ export default function SharedPlanView({ plan }: { plan: SharedPlan }) {
                                                         {journey.notes && <p className="mt-2 whitespace-pre-line border-l-2 border-border/70 pl-2 text-[10px] italic leading-relaxed text-muted-foreground/80">{journey.notes}</p>}
                                                         <div className="mt-1 flex flex-wrap items-center gap-2">
                                                             {journey.link_url && <WebsiteChip url={journey.link_url} />}
-                                                            {directions && <a href={directions} target="_blank" rel="noreferrer" className="text-xs font-medium hover:underline" style={{ color: meta.color }}>Directions</a>}
+                                                            {directions && <a href={directions} target="_blank" rel="noreferrer" className="text-xs font-medium hover:underline" style={{ color: TRAVEL_COLOR }}>Directions</a>}
                                                         </div>
                                                     </div>
                                                     {journey.price && <span className="col-start-2 w-fit max-w-full rounded-full bg-stone-900/5 px-2 py-0.5 text-xs font-medium text-muted-foreground">{formatFlightPrice(journey.price)}</span>}

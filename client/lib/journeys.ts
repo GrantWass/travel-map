@@ -1,12 +1,15 @@
 import type { JourneyMode, PlanJourney } from "@/lib/api-client";
 
-export const JOURNEY_MODES: { mode: JourneyMode; label: string; verb: string; color: string }[] = [
-  { mode: "flight", label: "Flight", verb: "Fly", color: "#0ea5e9" },
-  { mode: "drive", label: "Drive", verb: "Drive", color: "#f97316" },
-  { mode: "train", label: "Train", verb: "Train", color: "#8b5cf6" },
-  { mode: "bus", label: "Bus", verb: "Bus", color: "#10b981" },
-  { mode: "ferry", label: "Ferry", verb: "Ferry", color: "#0891b2" },
+export const JOURNEY_MODES: { mode: JourneyMode; label: string; verb: string }[] = [
+  { mode: "flight", label: "Flight", verb: "Fly" },
+  { mode: "drive", label: "Drive", verb: "Drive" },
+  { mode: "train", label: "Train", verb: "Train" },
+  { mode: "bus", label: "Bus", verb: "Bus" },
+  { mode: "ferry", label: "Ferry", verb: "Ferry" },
 ];
+
+/** All travel shares one color; the icon says which kind it is. */
+export const TRAVEL_COLOR = "#0284c7";
 
 export function journeyModeMeta(mode: JourneyMode) {
   return JOURNEY_MODES.find((entry) => entry.mode === mode) ?? JOURNEY_MODES[0];

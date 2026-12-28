@@ -10,7 +10,7 @@ import { estimatePlanDrive, type FlightLeg, type JourneyMode, type PlanJourney, 
 import type { PlaceOption } from "@/lib/client-types";
 import { clearImportedFlightDetails } from "@/lib/flight-import";
 import { describeParsedLink, parseBookingLink } from "@/lib/booking-link";
-import { JOURNEY_MODES, journeyDirectionsUrl, journeyModeMeta, journeySummary, journeyTitle, normalizeClockTime } from "@/lib/journeys";
+import { TRAVEL_COLOR, JOURNEY_MODES, journeyDirectionsUrl, journeyModeMeta, journeySummary, journeyTitle, normalizeClockTime } from "@/lib/journeys";
 import { looksLikeLink, unfurlLink } from "@/lib/link-unfurl";
 import { INPUT_CLASS, TEXTAREA_CLASS } from "@/lib/ui-constants";
 import { formatFlightPrice } from "@/lib/utils";
@@ -448,10 +448,10 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
         onClick={onToggleExpanded}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onToggleExpanded(); } }}
         className={`w-full min-w-0 max-w-full [overflow-wrap:anywhere] cursor-pointer rounded-xl border bg-card transition-all ${isExpanded ? "shadow-md" : "border-border hover:-translate-y-px hover:shadow-sm"}`}
-        style={isExpanded ? { borderColor: `${meta.color}80` } : undefined}
+        style={isExpanded ? { borderColor: `${TRAVEL_COLOR}80` } : undefined}
       >
         <div className="flex items-center gap-3 p-3">
-          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${meta.color}1a`, color: meta.color }}>
+          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${TRAVEL_COLOR}1a`, color: TRAVEL_COLOR }}>
             <Icon className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
@@ -474,7 +474,7 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
             {inbound && <p className="text-xs text-foreground"><span className={LABEL_CLASS}>Return </span>{inbound}</p>}
             {journey.notes && <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{journey.notes}</p>}
             <div className="flex flex-wrap items-center gap-2">
-              {directions && <a href={directions} target="_blank" rel="noreferrer" className="text-xs font-medium hover:underline" style={{ color: meta.color }}>Directions in Google Maps</a>}
+              {directions && <a href={directions} target="_blank" rel="noreferrer" className="text-xs font-medium hover:underline" style={{ color: TRAVEL_COLOR }}>Directions in Google Maps</a>}
               {journey.link_url && (
                 <span className="inline-flex min-w-0 max-w-full items-center gap-1">
                   <WebsiteChip url={journey.link_url} className="min-w-0" />

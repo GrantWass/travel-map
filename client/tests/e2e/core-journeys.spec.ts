@@ -189,7 +189,7 @@ test("plans can calculate, save, map, and schedule a drive", async ({ page }, te
   await expect(page.getByText("Hotel → Museum")).toBeVisible();
   await expect(page.getByText("15 min · 2.0 mi")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Travel" })).toBeVisible();
-  await expect(page.locator('path[stroke="#f97316"]')).toHaveCount(1);
+  await expect(page.locator('path[stroke="#0284c7"]')).toHaveCount(1);
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
 });
 
