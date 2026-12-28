@@ -817,6 +817,9 @@ export async function savePlanItinerary(
 // ── Plan sharing ─────────────────────────────────────────────────────────────
 
 export interface SharedPlanStop {
+  /** Matches an itinerary item to its stop. */
+  source_type?: PlanItinerarySourceType;
+  source_id?: number;
   title: string | null;
   address: string | null;
   thumbnail_url: string | null;

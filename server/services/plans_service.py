@@ -668,6 +668,8 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
         if row["item_type"] == "activity" and int(row["item_id"]) in activities_by_id:
             data = activities_by_id[int(row["item_id"])]
             collection["activities"].append({
+                "source_type": "activity",
+                "source_id": int(row["item_id"]),
                 "title": data.get("title"),
                 "address": data.get("address"),
                 "thumbnail_url": data.get("thumbnail_url"),
@@ -679,6 +681,8 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
         elif row["item_type"] == "lodging" and int(row["item_id"]) in lodgings_by_id:
             data = lodgings_by_id[int(row["item_id"])]
             collection["lodgings"].append({
+                "source_type": "lodging",
+                "source_id": int(row["item_id"]),
                 "title": data.get("title"),
                 "address": data.get("address"),
                 "thumbnail_url": data.get("thumbnail_url"),
@@ -692,6 +696,8 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
         collection = _group(_group_name(row["collection_name"]))
         item_type = (row.get("item_type") or "activity").lower()
         stop = {
+            "source_type": "custom",
+            "source_id": int(row["custom_item_id"]),
             "title": row.get("title"),
             "address": row.get("address"),
             "thumbnail_url": row.get("thumbnail_url"),

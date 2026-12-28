@@ -189,3 +189,57 @@ export function findConflicts<T extends ItineraryDraftLike>(drafts: T[], travele
   }
   return conflicts;
 }
+
+/** Hours before this one fold away when nothing starts or stops in them. */
+export const OVERNIGHT_END_HOUR = 6;
+
+export interface HourRun {
+  from: number;
+  to: number;
+}
+
+/**
+ * The stretches of midnight–6 AM nobody needs to see. Something merely passing
+ * through (an overnight train) doesn't count; its start and stop do.
+ */
+export function quietOvernightHours(items: Pick<ItineraryDraftLike, "dayDate" | "scheduleType" | "startTime" | "endTime">[]): HourRun[] {
+  const used = new Set<number>();
+  for (const item of items) {
+    if (!item.dayDate || item.scheduleType !== "time") continue;
+    if (item.startTime) used.add(Math.floor(toMinutes(item.startTime, 0) / 60));
+    // Ending at 3:00 uses the hour up to it, not the one after; midnight uses neither.
+    if (item.endTime) used.add(Math.floor((toMinutes(item.endTime, 0) - 1) / 60));
+  }
+  const runs: HourRun[] = [];
+  for (let hour = 0; hour < OVERNIGHT_END_HOUR; hour += 1) {
+    if (used.has(hour)) continue;
+    const last = runs[runs.length - 1];
+    if (last?.to === hour) last.to = hour + 1;
+    else runs.push({ from: hour, to: hour + 1 });
+  }
+  // Folding a single hour would save nothing.
+  return runs.filter((run) => run.to - run.from > 1);
+}
+
+/** Maps minutes of the day to pixels and back, with folded runs squeezed into a thin band. */
+export function hourScale(folded: HourRun[], hourHeight: number, foldHeight: number) {
+  const tops = [0];
+  for (let hour = 0; hour < 24; hour += 1) {
+    const run = folded.find(({ from, to }) => hour >= from && hour < to);
+    tops.push(run ? tops[run.from] + (foldHeight * (hour + 1 - run.from)) / (run.to - run.from) : tops[hour] + hourHeight);
+  }
+  return {
+    height: tops[24],
+    toY(minute: number) {
+      const clamped = Math.max(0, Math.min(1440, minute));
+      const hour = Math.min(23, Math.floor(clamped / 60));
+      return tops[hour] + ((clamped - hour * 60) / 60) * (tops[hour + 1] - tops[hour]);
+    },
+    toMinute(y: number) {
+      const clamped = Math.max(0, Math.min(tops[24], y));
+      let hour = 23;
+      while (hour > 0 && tops[hour] > clamped) hour -= 1;
+      return hour * 60 + ((clamped - tops[hour]) / (tops[hour + 1] - tops[hour])) * 60;
+    },
+  };
+}
