@@ -19,10 +19,13 @@ Key properties:
 - **No key configured** → pure Nominatim, exactly as before. Zero risk.
 - **Any Google failure** (quota exhausted, billing error, timeout, outage) is
   silently swallowed and Nominatim serves the request. Users never see an error.
-- **Circuit breaker**: the first quota/billing rejection (HTTP 429/403/5xx)
-  disables Google until midnight server-time. After that all searches go to
-  Nominatim for the rest of the day, so overage charges are structurally
-  impossible.
+- **Brief pause on rejection**: a quota/billing rejection (HTTP 429/403/5xx)
+  sends searches to Nominatim for 30 seconds, then Google is tried again. The
+  daily quotas on the Google project are what prevent charges. Google can return
+  429 for a small daily quota long before it is used up, so one rejection must
+  not switch Google off for the day.
+- **Local scripts**: a query typed in Thai, Japanese, etc. goes to Nominatim
+  first, because Google answers it in that script instead of English.
 - **Session tokens**: each picker instance generates a UUID session token that
   ties all autocomplete keystrokes to the final details call, which must send the
   same token. The first 12 keystroke requests of a session are billed as
@@ -56,7 +59,7 @@ longer exists — free allowances are per-SKU.
    AutocompletePlacesRequest and GetPlaceRequest. Production uses 320/day each:
    at most 9,920 a month, inside the 10,000 free. The free tier is shared by
    every project on the billing account, and local development uses the same caps.
-   When a cap is hit, search falls back to OpenStreetMap until the next day.
+   When a cap is hit, search falls back to OpenStreetMap until the quota resets.
 7. Set the environment variable wherever the Next.js client is deployed:
 
    ```
@@ -77,9 +80,8 @@ project `project-f2d13d2e-10c6-4f12-a3c` (the one with billing).
 2. Check **Cloud Console → APIs & Services → Metrics**: you should see
    Autocomplete requests logging against your key.
 3. Test the fallback: break the key (or disable the API) and redeploy.
-   Searches must still work via Nominatim. Note that after a failure the
-   circuit breaker may keep Google off until midnight even if you fix the key —
-   restart the server to clear it immediately.
+   Searches must still work via Nominatim. Google is tried again
+   30 seconds after a failure.
 
 ## Disabling Google
 

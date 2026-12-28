@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { englishAddress, englishPlaceLabel } from "../../../lib/english-place";
+import { englishAddress, englishPlaceLabel, isLocalScript } from "../../../lib/english-place";
 
 interface NominatimResult {
   display_name?: unknown;
@@ -25,11 +25,10 @@ const CITY_LIKE_TYPES = new Set([
 //
 // When GOOGLE_PLACES_API_KEY is configured, searches go through Google's
 // Autocomplete (New) endpoint first and fall back to Nominatim on any failure.
-// Billing note: autocomplete keystrokes are bundled into a free session via the
-// session token; coordinates are resolved separately by /api/places/details
-// (one Essentials call per selection). If Google rejects a request due to
-// quota/billing, we disable it for the rest of the day and serve Nominatim,
-// guaranteeing no surprise charges.
+// Coordinates are resolved separately by /api/places/details (one Essentials
+// call per selection). Spending is limited by the daily quotas set on the Google
+// project, not here: a rejected request only pauses Google briefly, because a
+// small daily quota can also reject requests well before it is used up.
 
 declare global {
   var __googlePlacesDisabledUntil: number | undefined;
@@ -43,10 +42,10 @@ function isGoogleEnabled(): boolean {
   return Date.now() >= disabledUntil;
 }
 
-function disableGoogleForRestOfDay() {
-  const endOfDay = new Date();
-  endOfDay.setHours(23, 59, 59, 999);
-  globalThis.__googlePlacesDisabledUntil = endOfDay.getTime();
+const GOOGLE_PAUSE_MS = 30_000;
+
+function pauseGoogle() {
+  globalThis.__googlePlacesDisabledUntil = Date.now() + GOOGLE_PAUSE_MS;
 }
 
 interface GooglePlacePrediction {
@@ -110,9 +109,9 @@ async function searchGooglePlaces(
       });
 
       if (!response.ok) {
-        // Quota exhausted, billing issue, or outage — stop trying Google today.
+        // Quota, billing issue, or outage: serve Nominatim for a moment, then try again.
         if (response.status === 429 || response.status === 403 || response.status >= 500) {
-          disableGoogleForRestOfDay();
+          pauseGoogle();
         }
         return null;
       }
@@ -304,6 +303,16 @@ export async function GET(request: Request) {
 
   const cacheHeaders = { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800" };
 
+  // Google answers a query typed in a local script in that script, whatever
+  // language is asked for. Nominatim has English names, so it goes first there.
+  const localQuery = isLocalScript(query);
+  if (localQuery) {
+    const places = await searchNominatim(query, mode, nearLat, nearLon).catch(() => []);
+    if (places.length > 0) {
+      return NextResponse.json({ places, source: "nominatim" }, { headers: cacheHeaders });
+    }
+  }
+
   // Primary: Google Places autocomplete (when configured and healthy).
   if (isGoogleEnabled()) {
     const googleResults = await searchGooglePlaces(query, mode, nearLat, nearLon, sessionToken);
@@ -315,7 +324,12 @@ export async function GET(request: Request) {
 
   try {
     const places = await searchNominatim(query, mode, nearLat, nearLon);
-    return NextResponse.json({ places, source: "nominatim" }, { headers: cacheHeaders });
+    // Standing in for Google: don't let the edge keep these after Google is back.
+    const standIn = Boolean(process.env.GOOGLE_PLACES_API_KEY);
+    return NextResponse.json(
+      { places, source: "nominatim" },
+      { headers: standIn ? { "Cache-Control": "public, s-maxage=30" } : cacheHeaders },
+    );
   } catch {
     return NextResponse.json({ error: "Could not load places right now." }, { status: 502 });
   }

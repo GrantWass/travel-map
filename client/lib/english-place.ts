@@ -5,7 +5,7 @@
  */
 
 /** Letters, none of them Latin. Numbers and postcodes are readable as they are. */
-function isLocalScript(value: string) {
+export function isLocalScript(value: string) {
   return /\p{L}/u.test(value) && !/\p{Script=Latin}/u.test(value);
 }
 

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Loader2, MapPin, X } from "lucide-react";
 
+import { isLocalScript } from "@/lib/english-place";
 import type { PlaceCenter, PlaceOption } from "@/lib/client-types";
 
 const PinMapPicker = dynamic(() => import("@/components/pin-map-picker"), { ssr: false });
@@ -46,8 +47,7 @@ export default function PlacePicker({
     const [isResolvingSelection, setIsResolvingSelection] = useState(false);
     const [searchError, setSearchError] = useState<string | null>(null);
     const [mapPickerOpen, setMapPickerOpen] = useState(false);
-    // One session token per picker instance: bundles all autocomplete keystrokes
-    // with the final details call so Google bills them as a single session.
+    // Ties the autocomplete keystrokes to the details call that ends the search.
     const sessionTokenRef = useRef<string>("");
     if (!sessionTokenRef.current && typeof crypto !== "undefined") {
         sessionTokenRef.current = crypto.randomUUID();
@@ -81,13 +81,14 @@ export default function PlacePicker({
             if (!response.ok || typeof payload?.latitude !== "number") {
                 throw new Error("lookup failed");
             }
+            const label = isLocalScript(result.label) && payload.label ? payload.label : result.label;
             onChange({
-                label: result.label,
+                label,
                 address: payload.address ?? result.address,
                 latitude: payload.latitude,
                 longitude: payload.longitude,
             });
-            setQuery(result.label);
+            setQuery(label);
             setIsOpen(false);
         } catch {
             setSearchError("That place could not be resolved. Please try another result.");
