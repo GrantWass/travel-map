@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Image from "next/image";
-import { X, Calendar, FolderOpen, Notebook, ChevronLeft, ChevronRight, User, BedDouble, Timer, Pencil, MessageCircle, SendHorizontal, Heart, Share2, MapPin } from "lucide-react";
+import { X, Calendar, Check, FolderOpen, Notebook, ChevronLeft, ChevronRight, User, BedDouble, Timer, Pencil, MessageCircle, SendHorizontal, Heart, Share2, MapPin } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -144,14 +144,14 @@ export default function SidebarPanel({
         setShowCollectionPicker(false);
     }
 
-    const [shareLabel, setShareLabel] = useState("Share this trip");
+    const [linkCopied, setLinkCopied] = useState(false);
 
     async function handleShareTrip() {
         const url = `${window.location.origin}/?trip=${review.trip_id}`;
         const result = await shareOrCopyUrl(url, review.title);
         if (result === "copied") {
-            setShareLabel("Link copied!");
-            window.setTimeout(() => setShareLabel("Share this trip"), 2000);
+            setLinkCopied(true);
+            window.setTimeout(() => setLinkCopied(false), 2000);
         }
     }
 
@@ -228,11 +228,10 @@ export default function SidebarPanel({
                     )}
                     <button
                         onClick={() => void handleShareTrip()}
-                        className="flex h-8 w-8 items-center justify-center rounded-full bg-black/55 backdrop-blur-md text-white shadow-lg transition-all duration-200 hover:bg-black/70 hover:scale-105"
+                        className={cn("flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-full bg-black/55 text-xs font-medium backdrop-blur-md text-white shadow-lg transition-all duration-200 hover:bg-black/70 hover:scale-105", linkCopied && "px-3")}
                         aria-label="Share trip"
-                        title={shareLabel}
                     >
-                        <Share2 className="h-3.5 w-3.5" />
+                        {linkCopied ? <><Check className="h-3.5 w-3.5" /><span role="status">Link copied</span></> : <Share2 className="h-3.5 w-3.5" />}
                     </button>
                     <button
                         onClick={onClose}
@@ -265,16 +264,15 @@ export default function SidebarPanel({
                                 {formatTripDate(review.date)}
                             </span>
                         )}
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-coral/10 px-2 py-0.5 text-xs font-medium text-coral">
-                            <Timer className="h-3 w-3" />
+                        <span className="flex items-center gap-1.5">
+                            <Timer className="h-3.5 w-3.5" />
                             {formatTripDuration(review.duration)}
                         </span>
                     </div>
 
                     {review.collaborators.length > 0 && (
-                        <div className="flex flex-col gap-2">
-                            <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">Collaborators</p>
-                            <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs text-muted-foreground">With</span>
                                 {review.collaborators.map((collaborator) => (
                                     <button
                                         key={collaborator.user_id}
@@ -290,7 +288,6 @@ export default function SidebarPanel({
                                         <span>{collaborator.name || `User #${collaborator.user_id}`}</span>
                                     </button>
                                 ))}
-                            </div>
                         </div>
                     )}
 
@@ -302,17 +299,11 @@ export default function SidebarPanel({
                     {/* Tags */}
                     {review.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
-                            {review.tags.map((tag, idx) => {
-                                const warmClasses = ["bg-primary/8 text-primary border-l-2 border-primary", "bg-coral/8 text-coral border-l-2 border-coral", "bg-amber-100/60 text-amber-700 border-l-2 border-amber-400", "bg-stay/5 text-stay-ink border-l-2 border-emerald-400"];
-                                return (
-                                    <span
-                                        key={tag}
-                                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${warmClasses[idx % warmClasses.length]}`}
-                                    >
-                                        {tag}
-                                    </span>
-                                );
-                            })}
+                            {review.tags.map((tag) => (
+                                <span key={tag} className="rounded-full bg-card px-2.5 py-0.5 text-xs font-medium capitalize text-muted-foreground">
+                                    {tag}
+                                </span>
+                            ))}
                         </div>
                     )}
 
@@ -324,7 +315,6 @@ export default function SidebarPanel({
                                 <span className="text-stay-ink">Places Stayed</span>
                             </>
                         }
-                        emptyMessage="No places stayed were added for this trip."
                     >
                         {review.lodgings.map((lodging) => (
                             <StopItemCard
@@ -343,7 +333,7 @@ export default function SidebarPanel({
                     </StopSection>
 
                     {/* Activities */}
-                    <StopSection title={<><MapPin className="h-3.5 w-3.5 text-activity" /> <span className="text-activity-ink">Activities</span></>} emptyMessage="No activities were added for this trip.">
+                    <StopSection title={<><MapPin className="h-3.5 w-3.5 text-activity" /> <span className="text-activity-ink">Activities</span></>}>
                         {review.activities.map((activity) => (
                             <StopItemCard
                                 key={activity.activity_id}
@@ -423,26 +413,20 @@ export default function SidebarPanel({
                                 </div>
                             </div>
                         ) : (
-                            <div className="rounded-2xl border border-dashed border-border bg-card p-3">
-                                <p className="text-sm text-muted-foreground">Sign up or sign in to leave a comment.</p>
-                                <Button type="button" size="sm" className="mt-2" onClick={onRequireSignInToComment}>
-                                    Sign up to comment
-                                </Button>
-                            </div>
+                            <Button type="button" size="sm" variant="outline" className="self-start" onClick={onRequireSignInToComment}>
+                                Sign in to comment
+                            </Button>
                         )}
 
                         {(commentInputError || commentError) && (
                             <p className="text-xs text-destructive">{commentInputError ?? commentError}</p>
                         )}
 
-                        <div className="flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
-                            {sortedComments.length === 0 ? (
-                                <p className="text-sm text-muted-foreground">No comments yet. Be the first to add one.</p>
-                            ) : (
-                                sortedComments.map((comment) => {
+                        {sortedComments.length > 0 && <div className="flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
+                            {sortedComments.map((comment) => {
                                     const authorName = comment.user_name || "Traveler";
                                     const createdAtLabel = comment.created_at
-                                        ? new Date(comment.created_at).toLocaleString()
+                                        ? new Date(comment.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
                                         : "";
 
                                     return (
@@ -461,16 +445,15 @@ export default function SidebarPanel({
                                             <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{comment.body}</p>
                                         </div>
                                     );
-                                })
-                            )}
-                        </div>
+                                })}
+                        </div>}
                     </div>
                 </div>
             </ContentScroller>
 
             {/* Floating save FAB — appears when an activity or lodging is expanded */}
             {fabVisible && (
-                <div className="absolute bottom-5 right-5 flex flex-col items-end gap-2">
+                <div className={cn("flex flex-col items-end gap-2", mobileSheetMode ? "sticky bottom-3 z-10 mr-5 self-end" : "absolute bottom-5 right-5")}>
                     {/* Collection picker popover */}
                     {showCollectionPicker && !fabSaved && (
                         <div className="rounded-2xl border border-border/50 bg-card py-1.5 shadow-lg">

@@ -1,9 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { createPortal } from "react-dom";
 import {
-  ArrowLeft,
   BedDouble,
   CalendarDays,
   Check,
@@ -23,7 +21,7 @@ import {
   savePlanItinerary,
   type PlanItinerarySourceType,
 } from "@/lib/api-client";
-import { useDialogAccessibility } from "@/hooks/use-dialog-accessibility";
+import Modal from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import type { JourneyMode } from "@/lib/api-client";
 import { JOURNEY_ICONS } from "@/components/journey-form";
@@ -192,7 +190,6 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     if (!latest.current.isDirty || latest.current.hasConflict) loadedCollection.current = null;
     setOpen(false);
   }, []);
-  const dialogRef = useDialogAccessibility(open, closePanel);
 
   useEffect(() => {
     if (!open) return;
@@ -676,20 +673,16 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
         Itinerary{scheduledCount ? ` · ${scheduledCount}` : ""}
       </button>
 
-      {open && typeof document !== "undefined" && createPortal(
-        <aside
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${collectionName} itinerary`}
-          className="fixed inset-0 z-[1900] flex min-w-0 flex-col overflow-hidden bg-card pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]"
-        >
-          <div ref={dialogRef} className="contents">
-            <header className="flex flex-shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border/60 px-3 py-2 sm:px-4">
-              <button type="button" onClick={closePanel} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Close itinerary panel"><ArrowLeft className="h-4.5 w-4.5" /></button>
-              <div className="min-w-0 flex-1 sm:max-w-xs sm:flex-initial">
-                <h2 className="truncate text-sm font-semibold text-foreground">{collectionName}</h2>
-                <p className="truncate text-xs text-muted-foreground">{tripLength > 0 && `${tripLength} ${tripLength === 1 ? "day" : "days"} · `}{`${scheduledCount} scheduled`}</p>
-              </div>
+      <Modal
+        open={open}
+        onClose={closePanel}
+        size="full"
+        title={collectionName}
+        label={`${collectionName} itinerary`}
+        closeLabel="Close itinerary panel"
+        subtitle={`${tripLength > 0 ? `${tripLength} ${tripLength === 1 ? "day" : "days"} · ` : ""}${scheduledCount} scheduled`}
+        actions={
+          <>
               {view === "hours" && <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
                 <input type="date" aria-label="Itinerary start date" value={startDate} onChange={(event) => updateTripDates(event.target.value, endDate)} className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:flex-none" />
                 <span className="text-muted-foreground">–</span>
@@ -701,8 +694,9 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                 </p>
                 <ItineraryViewToggle view={view} onChange={switchView} />
               </div>
-            </header>
-
+          </>
+        }
+      >
             {(error || dateError) && <div role="alert" className="flex flex-shrink-0 items-center gap-3 bg-destructive/10 px-4 py-2 text-xs text-destructive">
               <span className="min-w-0 flex-1">{error || dateError}</span>
               {error && (savedState === null || hasConflict
@@ -902,10 +896,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                 </section>
               </div>
             )}
-          </div>
-        </aside>,
-        document.body,
-      )}
+      </Modal>
     </>
   );
 }

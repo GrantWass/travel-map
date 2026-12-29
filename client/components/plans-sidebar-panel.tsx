@@ -103,7 +103,6 @@ interface PlansSidebarPanelProps {
   onUpdateJourney: (journeyId: number, patch: PlanJourneyPayload) => void;
   onDeleteJourney: (journeyId: number) => void;
   onUpdateCollectionDates: (name: string, startDate: string | null, endDate: string | null) => void;
-  onShowMap: () => void;
   onSelectCollection: (name: string | null) => void;
   /** The expanded item, shared with the map so a pin can open its card. */
   openItemKey: string | null;
@@ -817,7 +816,6 @@ export default function PlansSidebarPanel({
   onUpdateJourney,
   onDeleteJourney,
   onUpdateCollectionDates,
-  onShowMap,
   onSelectCollection,
   openItemKey,
   onOpenItem,
@@ -1152,10 +1150,7 @@ export default function PlansSidebarPanel({
               <ArrowLeft className="h-4 w-4" />
             </button>
             <div className="flex min-w-0 flex-col">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{name}</h2>
-              </div>
+              <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{name}</h2>
               <button
                 type="button"
                 onClick={() => {
@@ -1217,7 +1212,7 @@ export default function PlansSidebarPanel({
 
         <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden bg-secondary" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
           {renderAddForm(name)}
-          <div className="flex w-full min-w-0 max-w-full flex-col gap-5 p-4">
+          <div className="flex w-full min-w-0 max-w-full flex-col gap-5 p-4 max-md:pb-44">
             {items.count === 0 && !adding ? (
               <div className="rounded-2xl border border-dashed border-primary/20 bg-primary/5 p-4">
                 <p className="text-sm font-semibold text-foreground">This plan is empty</p>
@@ -1262,16 +1257,15 @@ export default function PlansSidebarPanel({
               className="group flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-transparent px-2 py-1.5 text-left transition-all hover:border-primary/20 hover:bg-primary/5 hover:shadow-sm"
               title={`Open "${name}"`}
             >
-              <FolderOpen className="h-3.5 w-3.5 flex-shrink-0 text-coral transition-transform group-hover:scale-110" />
+              <FolderOpen className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
               <p className="truncate text-sm font-semibold text-foreground">
-                {name} ({count})
+                {name} <span className="font-normal text-muted-foreground">{count}</span>
               </p>
               <ChevronRight className="ml-auto h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
             </button>
           ) : (
             <p className="min-w-0 flex-1 text-xs font-medium uppercase tracking-widest text-muted-foreground">Unsorted ({count})</p>
           )}
-          {name && <ShareMenu collectionName={name} variant="icon" onError={setActionError} />}
         </div>
         {expanded && <div className="flex min-w-0 flex-col gap-4 p-3">{renderSections(name)}</div>}
       </section>
@@ -1302,9 +1296,6 @@ export default function PlansSidebarPanel({
         }}
         onCancel={() => setConfirmLeave(false)}
       />
-      <button type="button" onClick={onShowMap} className="mx-4 my-2 flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-secondary text-sm font-semibold md:hidden">
-        <MapPin className="h-4 w-4" /> Map view
-      </button>
       {sharedPlan ? renderCollectionDetail(sharedPlan.name) : openCollection !== null ? (
         renderCollectionDetail(openCollection)
       ) : (
@@ -1374,7 +1365,7 @@ export default function PlansSidebarPanel({
           {renderBanners()}
 
           <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden bg-secondary" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
-            <div className="flex flex-col gap-5 p-5">
+            <div className="flex flex-col gap-4 p-4 max-md:pb-44">
               {sharedCollections.length > 0 && (
                 <section className="space-y-2" aria-label="Shared with you">
                   <h3 className="text-xs font-semibold text-muted-foreground">Shared with you</h3>

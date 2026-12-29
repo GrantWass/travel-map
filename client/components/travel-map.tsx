@@ -4,12 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { CircleUser, MapPin, Notebook, RefreshCw, Search, X, Users } from "lucide-react";
+import { CircleUser, MapPin, Notebook, RefreshCw, Search, Users } from "lucide-react";
 
 import PlansSidebarPanel from "@/components/plans-sidebar-panel";
 import SearchSidebarPanel from "@/components/search-sidebar-panel";
 import SidebarPanel from "@/components/sidebar-panel";
-import SignupRequiredModal from "@/components/signup-required-modal";
+import ConfirmDialog from "@/components/confirm-dialog";
+import Modal from "@/components/ui/modal";
 import TripAddMenu from "@/components/trip-add-menu";
 import BrandNameButton from "@/components/brand-name-button";
 import MobileNavigation from "@/components/mobile-navigation";
@@ -44,7 +45,6 @@ const MapView = dynamic(() => import("@/components/map-view"), {
 
 interface ProfileState {
     profile: User;
-    expandFrom: "top-right" | "left";
     canManageTrips: boolean;
     canEditProfile: boolean;
 }
@@ -54,31 +54,31 @@ type SignupPromptIntent = "add-trip" | "friends" | "plans" | "profile" | "save-t
 const SIGNUP_PROMPT_COPY: Record<SignupPromptIntent, { title: string; description: string }> = {
     "add-trip": {
         title: "Create an account to add trips",
-        description: "Sign up or sign in to add trips and pop-up events to the map.",
+        description: "Put your own trips on the map.",
     },
     friends: {
         title: "Create an account to use friends",
-        description: "Sign up or sign in to invite friends and manage friend requests.",
+        description: "See where your friends have been.",
     },
     plans: {
         title: "Create an account to open plans",
-        description: "Sign up or sign in to save places and access your plans panel.",
+        description: "Save places and plan your days.",
     },
     profile: {
         title: "Create an account to view profiles",
-        description: "Sign up or sign in to open traveler profiles and your account settings.",
+        description: "See travelers and the trips they share.",
     },
     "save-to-plans": {
         title: "Create an account to save to plans",
-        description: "Sign up or sign in to save activities and stays for later.",
+        description: "Keep activities and stays for later.",
     },
     comment: {
         title: "Create an account to comment",
-        description: "Sign up or sign in to join the conversation on this trip.",
+        description: "Join the conversation on this trip.",
     },
     like: {
         title: "Create an account to like trips",
-        description: "Sign up or sign in to like and support trip ideas from other travelers.",
+        description: "Let travelers know you like their trip.",
     },
 };
 
@@ -755,7 +755,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     );
 
     const openProfile = useCallback(
-        async (targetUserId: number, expandFrom: "top-right" | "left") => {
+        async (targetUserId: number) => {
             const requestId = profileOpenRequestIdRef.current + 1;
             profileOpenRequestIdRef.current = requestId;
             const canManageTrips = userId !== null && targetUserId === userId;
@@ -764,7 +764,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             if (userId !== null && targetUserId === userId && myProfile) {
                 setProfileState({
                     profile: mergeCollaboratorTripsIntoProfile(toUserProfileFromApi(myProfile)),
-                    expandFrom,
                     canManageTrips,
                     canEditProfile,
                 });
@@ -774,7 +773,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             if (cachedProfile) {
                 setProfileState({
                     profile: mergeCollaboratorTripsIntoProfile(cachedProfile),
-                    expandFrom,
                     canManageTrips,
                     canEditProfile,
                 });
@@ -794,7 +792,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                     setProfileCacheByUser((current) => ({ ...current, [mappedOwnProfile.user_id]: mappedOwnProfile }));
                     setProfileState({
                         profile: mappedOwnProfile,
-                        expandFrom,
                         canManageTrips,
                         canEditProfile,
                     });
@@ -810,7 +807,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 setProfileCacheByUser((current) => ({ ...current, [mappedProfile.user_id]: mappedProfile }));
                 setProfileState({
                     profile: mappedProfile,
-                    expandFrom,
                     canManageTrips,
                     canEditProfile,
                 });
@@ -908,7 +904,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             onClose={() => void openTripById(null)}
             onOpenAuthorProfile={(profileUserId) => {
                 requireAuth("profile", () => {
-                    void openProfile(profileUserId, "left");
+                    void openProfile(profileUserId);
                 });
             }}
             onExpandImage={setExpandedImage}
@@ -1028,7 +1024,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                                     return;
                                 }
 
-                                void openProfile(userId, "top-right");
+                                void openProfile(userId);
                             });
                         }}
                         className="app-control relative flex h-11 w-11 items-center justify-center rounded-full"
@@ -1093,10 +1089,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                             journeys={visibleJourneys}
                             collections={activeSharedPlan?.plans.collections ?? collections}
                             collectionDetails={activeSharedPlan?.plans.collection_details ?? collectionDetails}
-                            onShowMap={() => {
-                                setMobilePlansMap(true);
-                                if (!plansMapFocusPoints) openPlanItem(openPlanItemKey);
-                            }}
                             onSelectCollection={(scope) => {
                                 setSelectedCollection(scope);
                                 openPlanItem(null);
@@ -1207,9 +1199,17 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         } : undefined}
                         onViewportChange={handleViewportChange}
                     />
-                    {mapPanels.showPlansPanel && mobilePlansMap && (
-                        <button type="button" className="app-control absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] min-h-11 -translate-x-1/2 rounded-full px-5 text-sm font-semibold md:hidden" onClick={() => setMobilePlansMap(false)}>
-                            List view
+                    {mapPanels.showPlansPanel && (
+                        <button
+                            type="button"
+                            className="app-control absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+5.5rem)] left-1/2 z-[1200] flex min-h-11 -translate-x-1/2 items-center gap-2 rounded-full px-5 text-sm font-semibold md:hidden"
+                            onClick={() => {
+                                if (!mobilePlansMap && !plansMapFocusPoints) openPlanItem(openPlanItemKey);
+                                setMobilePlansMap(!mobilePlansMap);
+                            }}
+                        >
+                            {mobilePlansMap ? <Notebook className="h-4 w-4" /> : <MapPin className="h-4 w-4" />}
+                            {mobilePlansMap ? "List view" : "Map view"}
                         </button>
                     )}
                     {pendingMapBounds && !mapPanels.showAnyLeftSidebar && (
@@ -1228,50 +1228,15 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         </button>
                     )}
                     {/* Floating owner filter control (bottom-center) */}
-                    <div data-spotlight="owner-filter" className={`absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] flex -translate-x-1/2 transition-opacity duration-200 md:bottom-6 ${mapPanels.showSearchPanel || mapPanels.showPlansPanel ? "opacity-0 pointer-events-none" : "opacity-100"}`}>
+                    <div data-spotlight="owner-filter" className={`absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] flex -translate-x-1/2 transition-opacity duration-200 md:bottom-6 ${mapPanels.showAnyLeftSidebar ? "invisible opacity-0" : "opacity-100"}`}>
                         <div className="shadow-md backdrop-blur-sm rounded-full">
                             <OwnerFilterSlider value={ownerFilter} onChange={setOwnerFilter} />
                         </div>
                     </div>
-                    {expandedImage && (
-                        <div
-                            className="absolute inset-0 z-[2000] flex items-center justify-center bg-black/60 p-10 backdrop-blur-sm"
-                            onClick={() => setExpandedImage(null)}
-                        >
-                            <div
-                                className="relative flex max-h-full max-w-full flex-col overflow-hidden rounded-xl border border-white/15 bg-zinc-950 shadow-2xl"
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                <button
-                                    type="button"
-                                    onClick={() => setExpandedImage(null)}
-                                    className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-black/80"
-                                    aria-label="Close image"
-                                >
-                                    <X className="h-4 w-4" />
-                                </button>
-                                <div className="relative h-[60vh] w-[min(700px,80vw)]">
-                                    <Image
-                                        src={expandedImage.src}
-                                        alt={expandedImage.alt}
-                                        fill
-                                        className="object-contain"
-                                        sizes="700px"
-                                    />
-                                </div>
-                                <p className="border-t border-white/15 px-4 py-3 text-sm text-white/85">
-                                    {expandedImage.alt}
-                                </p>
-                            </div>
-                        </div>
-                    )}
                 </div>
 
                 {isMobileTripView && (
-                    <section aria-label="Trip details" className="app-surface absolute inset-x-0 bottom-20 z-[1100] max-h-[62vh] overflow-y-auto rounded-t-3xl border-x-0 border-b-0 overscroll-contain md:hidden">
-                        <div className="flex justify-center pt-3 pb-1">
-                            <div className="h-1 w-10 rounded-full bg-muted-foreground/30" />
-                        </div>
+                    <section aria-label="Trip details" className="absolute inset-x-0 bottom-0 z-[1100] max-h-[72dvh] overflow-y-auto overscroll-contain rounded-t-3xl bg-secondary pb-[calc(max(0.75rem,env(safe-area-inset-bottom))+5rem)] shadow-2xl md:hidden">
                         {tripSidebarPanel}
                     </section>
                 )}
@@ -1305,9 +1270,8 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
 
             {profileState && (
                 <UserProfileModal
-                    key={`${profileState.profile.user_id}-${profileState.expandFrom}`}
+                    key={profileState.profile.user_id}
                     profile={profileState.profile}
-                    expandFrom={profileState.expandFrom}
                     canManageTrips={profileState.canManageTrips}
                     canEditProfile={profileState.canEditProfile}
                     deletingTripId={deletingTripId}
@@ -1332,6 +1296,14 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 />
             )}
 
+            {expandedImage && (
+                <Modal title={expandedImage.alt} size="lg" onClose={() => setExpandedImage(null)} closeLabel="Close image" bodyClassName="">
+                    <div className="relative h-[45dvh] bg-secondary sm:h-[70dvh]">
+                        <Image src={expandedImage.src} alt={expandedImage.alt} fill className="object-contain" sizes="768px" />
+                    </div>
+                </Modal>
+            )}
+
             {friendsOpen && (
                 <FriendsModal
                     onClose={() => setFriendsOpen(false)}
@@ -1341,11 +1313,14 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 />
             )}
 
-            <SignupRequiredModal
+            <ConfirmDialog
                 open={signupPromptIntent !== null}
-                title={signupPromptIntent ? SIGNUP_PROMPT_COPY[signupPromptIntent].title : undefined}
-                description={signupPromptIntent ? SIGNUP_PROMPT_COPY[signupPromptIntent].description : undefined}
-                onClose={() => setSignupPromptIntent(null)}
+                title={signupPromptIntent ? SIGNUP_PROMPT_COPY[signupPromptIntent].title : ""}
+                description={signupPromptIntent ? SIGNUP_PROMPT_COPY[signupPromptIntent].description : ""}
+                confirmLabel="Sign up or sign in"
+                cancelLabel="Not now"
+                destructive={false}
+                onCancel={() => setSignupPromptIntent(null)}
                 onConfirm={handleContinueToSignup}
             />
 
@@ -1368,7 +1343,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
 
             {!isLoadingTrips && !mapPanels.showAnyLeftSidebar && filteredTrips.length === 0 && (
                 <div className="pointer-events-none absolute left-1/2 top-1/2 z-[900] w-[min(340px,calc(100vw-3rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card/95 p-5 text-center shadow-lg backdrop-blur-sm">
-                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-primary/15 to-coral/15">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10">
                         <MapPin className="h-6 w-6 text-primary" />
                     </div>
                     {trips.length === 0 ? (
@@ -1396,7 +1371,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                 onPlans={() => requireAuth("plans", () => mobilePlansMap && mapPanels.showPlansPanel ? setMobilePlansMap(false) : togglePlansPanel())}
                 onAddTrip={() => requireAuth("add-trip", () => router.push(`/trips?returnTo=${encodeURIComponent(pathname || "/")}`))}
                 onFriends={() => requireAuth("friends", () => setFriendsOpen(true))}
-                onProfile={() => requireAuth("profile", () => { if (userId !== null) void openProfile(userId, "top-right"); })}
+                onProfile={() => requireAuth("profile", () => { if (userId !== null) void openProfile(userId); })}
             />
         </div>
     );

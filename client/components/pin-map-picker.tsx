@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Loader2, MapPin, X } from "lucide-react";
+import { Loader2, MapPin } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import Modal from "@/components/ui/modal";
 import type { PlaceCenter, PlaceOption } from "@/lib/client-types";
 
 interface PinMapPickerProps {
@@ -32,7 +32,6 @@ export default function PinMapPicker({
 
   const [pendingPlace, setPendingPlace] = useState<PlaceOption | null>(initialValue);
   const [isResolvingAddress, setIsResolvingAddress] = useState(false);
-  const [hasMounted, setHasMounted] = useState(false);
 
   const mapCenter = useMemo<[number, number]>(() => {
     if (initialValue) {
@@ -52,10 +51,6 @@ export default function PinMapPicker({
     }
     setPendingPlace(initialValue);
   }, [initialValue, open]);
-
-  useEffect(() => {
-    setHasMounted(true);
-  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -154,38 +149,17 @@ export default function PinMapPicker({
     }
   }, [open, pendingPlace]);
 
-  if (!open) {
-    return null;
-  }
-
-  if (!hasMounted) {
-    return null;
-  }
-
-  return createPortal(
-    <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl" style={{ maxHeight: "calc(100vh - 2rem)" }}>
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <div>
-            <h3 className="text-base font-semibold text-foreground">Drop a pin</h3>
-            <p className="text-xs text-muted-foreground">
-              {cityContext ? `Map centered near ${cityContext.label}` : "Click anywhere to pin a location."}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground/80"
-            aria-label="Close map picker"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div ref={mapContainerRef} className="h-[420px] w-full" />
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
-          <div className="min-h-6 text-sm text-muted-foreground">
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Drop a pin"
+      size="lg"
+      closeOnBackdrop={false}
+      bodyClassName=""
+      footer={
+        <>
+          <div role="status" className="min-w-0 flex-1 text-sm text-muted-foreground">
             {isResolvingAddress ? (
               <span className="inline-flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -197,31 +171,25 @@ export default function PinMapPicker({
                 {pendingPlace.label}
               </span>
             ) : (
-              "Click on the map to place a pin."
+              "Click the map to place a pin."
             )}
           </div>
-
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={!pendingPlace || isResolvingAddress}
-              onClick={() => {
-                if (!pendingPlace) {
-                  return;
-                }
-                onConfirm(pendingPlace);
-                onClose();
-              }}
-            >
-              Use this pin
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            type="button"
+            disabled={!pendingPlace || isResolvingAddress}
+            onClick={() => {
+              if (!pendingPlace) return;
+              onConfirm(pendingPlace);
+              onClose();
+            }}
+          >
+            Use this pin
+          </Button>
+        </>
+      }
+    >
+      <div ref={mapContainerRef} className="h-[min(420px,60dvh)] w-full" />
+    </Modal>
   );
 }

@@ -2,18 +2,15 @@
 
 import { useEffect, useRef } from "react";
 import L from "leaflet";
-import { nearbyLongitude, unwrapPoints, viewportBounds } from "@/lib/map-geography";
+import { unwrapPoints, viewportBounds } from "@/lib/map-geography";
 import "leaflet/dist/leaflet.css";
-import "leaflet.markercluster";
-import "leaflet.markercluster/dist/MarkerCluster.css";
-import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 
 import { useTripMapStore } from "@/stores/trip-map-store";
 import type { TripActivity, TripLodging, Trip } from "@/lib/api-types";
 import type { MapBounds, PlanJourney } from "@/lib/api-client";
 import { TRAVEL_COLOR, hasRouteCoordinates, journeyModeMeta, journeyTitle } from "@/lib/journeys";
-import { isSamePlace, spreadMarkers, type MarkerOffset, type MarkerSpot } from "@/lib/marker-layout";
-import { activeTripMarkerSize, createTripIcon, createClusterIcon, createActivityIcon, createLodgingIcon, stopMarkerSize } from "@/components/map-icons";
+import { createTripIcon, createClusterIcon, createActivityIcon, createLodgingIcon, stopMarkerSize, tripMarkerSize } from "@/components/map-icons";
+import { PinLayer, type MapPin } from "@/components/pin-layer";
 
 interface MapViewProps {
     onSelectTripById: (tripId: number | null) => void;
@@ -48,10 +45,6 @@ function hasCoordinates<T extends Pick<TripActivity, "latitude" | "longitude">>(
     value: T,
 ): value is T & { latitude: number; longitude: number } {
     return typeof value.latitude === "number" && typeof value.longitude === "number";
-}
-
-function toMarkerSpot(stop: { latitude: number; longitude: number; thumbnail_url?: string | null }): MarkerSpot {
-    return { latitude: stop.latitude, longitude: stop.longitude, size: stopMarkerSize(stop) };
 }
 
 function readStoredMapView(): StoredMapView | null {
@@ -115,15 +108,7 @@ function getMostRecentTripsByLocation(trips: Trip[]): Trip[] {
     return Array.from(mostRecentByLocation.values());
 }
 
-/** Changing a marker's icon resets its classes, so this follows every icon change. */
-function markPlanStop(marker: L.Marker, label: string, isOpen: boolean) {
-    const element = marker.getElement();
-    element?.setAttribute("aria-label", label);
-    element?.setAttribute("aria-current", String(isOpen));
-    element?.classList.add("plan-stop-marker");
-}
-
-function bindPlanStopPopup(marker: L.Marker, stop: TripActivity | TripLodging, kind: string) {
+function planStopPopup(stop: TripActivity | TripLodging, kind: string): HTMLElement {
     const content = document.createElement("div");
     content.style.overflowWrap = "anywhere";
     const category = document.createElement("small");
@@ -138,11 +123,16 @@ function bindPlanStopPopup(marker: L.Marker, stop: TripActivity | TripLodging, k
         paragraph.textContent = detail;
         content.append(paragraph);
     }
-    marker.bindPopup(content, { maxWidth: 240, maxHeight: 150, offset: [0, -16] });
+    return content;
 }
 
-function clearMarkers(markers: L.Marker[]) {
-    markers.forEach((marker) => marker.remove());
+/** The trip that stands for a group: highest priority, then most recent. */
+function leadingTrip(trips: Trip[]): Trip {
+    return trips.reduce((a, b) => {
+        const difference = (b.priority_score ?? -1) - (a.priority_score ?? -1);
+        if (difference !== 0) return difference > 0 ? b : a;
+        return getTripTimestamp(b.date) > getTripTimestamp(a.date) ? b : a;
+    });
 }
 
 function getTripPoints(trip: Trip): [number, number][] {
@@ -203,13 +193,8 @@ export default function MapView({
     useEffect(() => { onSelectTripByIdRef.current = onSelectTripById; }, [onSelectTripById]);
     const onViewportChangeRef = useRef(onViewportChange);
     useEffect(() => { onViewportChangeRef.current = onViewportChange; }, [onViewportChange]);
-    const clusterGroupRef = useRef<L.MarkerClusterGroup | null>(null);
-    const tripMarkersRef = useRef<L.Marker[]>([]);
-    const tripMarkersByLocationRef = useRef(new Map<string, { marker: L.Marker; trip: Trip; offset: MarkerOffset }>());
-    const activeTripLocationRef = useRef<string | null>(null);
-    const detailMarkersRef = useRef<L.Marker[]>([]);
-    const collectionMarkersRef = useRef<L.Marker[]>([]);
-    const collectionMarkersByKeyRef = useRef(new Map<string, { marker: L.Marker; label: string; icon: (isActive: boolean) => L.DivIcon }>());
+    const pinLayerRef = useRef<PinLayer | null>(null);
+    const tripsByPinRef = useRef(new Map<string, Trip>());
     const onOpenCollectionItemRef = useRef(onOpenCollectionItem);
     useEffect(() => { onOpenCollectionItemRef.current = onOpenCollectionItem; }, [onOpenCollectionItem]);
     const collectionRouteLinesRef = useRef<L.Polyline[]>([]);
@@ -296,6 +281,10 @@ export default function MapView({
         locateControl.addTo(map);
 
         mapRef.current = map;
+        pinLayerRef.current = new PinLayer(map, (ids) => {
+            const grouped = ids.flatMap((id) => tripsByPinRef.current.get(id) ?? []);
+            return createClusterIcon(leadingTrip(grouped), grouped.length);
+        });
         let isInitialViewport = true;
         const emitViewport = () => {
             persistMapView(map);
@@ -305,19 +294,14 @@ export default function MapView({
             ), isInitialViewport);
             isInitialViewport = false;
         };
-        const alignMarkers = () => {
+        const alignRoutes = () => {
             const reference = map.getCenter().lng;
-            for (const marker of [...tripMarkersRef.current, ...detailMarkersRef.current, ...collectionMarkersRef.current]) {
-                const position = marker.getLatLng();
-                const lng = nearbyLongitude(position.lng, reference);
-                if (lng !== position.lng) marker.setLatLng([position.lat, lng]);
-            }
             for (const line of collectionRouteLinesRef.current) {
                 const points = (line.getLatLngs() as L.LatLng[]).map((p): [number, number] => [p.lat, p.lng]);
                 line.setLatLngs(unwrapPoints(points, reference));
             }
         };
-        map.on("moveend", alignMarkers);
+        map.on("moveend", alignRoutes);
         map.on("moveend", emitViewport);
         map.whenReady(emitViewport);
         map.on("contextmenu", (e: L.LeafletMouseEvent) => {
@@ -332,6 +316,7 @@ export default function MapView({
         return () => {
             map.remove();
             mapRef.current = null;
+            pinLayerRef.current = null;
             // A recreated map must refit the active selection (including Strict Mode remounts).
             lastFocusedLocationKeyRef.current = null;
             lastFocusedDetailKeyRef.current = null;
@@ -339,174 +324,121 @@ export default function MapView({
         };
     }, []);
 
+    // Every pin on the map, in order of who comes first when they share a spot.
     useEffect(() => {
-        const map = mapRef.current;
-        if (!map) {
-            return;
-        }
+        const pins: MapPin[] = [];
+        const focusTrip = fullScreenTrip ?? selectedTrip;
+        const focusLocationKey = focusTrip ? getLocationKey(focusTrip.latitude, focusTrip.longitude) : null;
+        const shownTrips = getMostRecentTripsByLocation(trips);
+        const mapTrips = fullScreenTrip
+            ? [shownTrips.find((trip) => getLocationKey(trip.latitude, trip.longitude) === focusLocationKey) ?? fullScreenTrip]
+            : shownTrips;
 
-        // Remove previous cluster group and markers.
-        if (clusterGroupRef.current) {
-            map.removeLayer(clusterGroupRef.current);
-            clusterGroupRef.current = null;
-        }
-        clearMarkers(tripMarkersRef.current);
-        tripMarkersRef.current = [];
-        tripMarkersByLocationRef.current.clear();
-
-        const mostRecentTrips = getMostRecentTripsByLocation(trips);
-
-        if (fullScreenTrip) {
-            const fullScreenKey = getLocationKey(fullScreenTrip.latitude, fullScreenTrip.longitude);
-            const representative =
-                mostRecentTrips.find((trip) => getLocationKey(trip.latitude, trip.longitude) === fullScreenKey) ?? fullScreenTrip;
-            const marker = L.marker([representative.latitude, nearbyLongitude(representative.longitude, map.getCenter().lng)], {
-                icon: createTripIcon(representative, true),
-            }).addTo(map);
-            tripMarkersRef.current.push(marker);
-            tripMarkersByLocationRef.current.set(fullScreenKey, { marker, trip: representative, offset: [0, 0] });
-            activeTripLocationRef.current = fullScreenKey;
-            return;
-        }
-
-        // Use a cluster group in overview mode so dense areas don't overlap.
-        const clusterGroup = (L as unknown as { markerClusterGroup: (opts: object) => L.MarkerClusterGroup })
-            .markerClusterGroup({
-                showCoverageOnHover: false,
-                maxClusterRadius: 40,
-                disableClusteringAtZoom: 11,
-                iconCreateFunction: (cluster: L.MarkerCluster) => {
-                    const childMarkers = cluster.getAllChildMarkers();
-                    const clusterTrips = childMarkers
-                        .map((m: L.Marker) => (m as unknown as { _trip: Trip })._trip)
-                        .filter(Boolean);
-                    // Pick the highest-priority trip; fall back to most recent date.
-                    const best = clusterTrips.reduce((a: Trip, b: Trip) => {
-                        const sa = a.priority_score ?? -1;
-                        const sb = b.priority_score ?? -1;
-                        if (sb !== sa) return sb > sa ? b : a;
-                        return getTripTimestamp(b.date) > getTripTimestamp(a.date) ? b : a;
-                    });
-                    return createClusterIcon(best, cluster.getChildCount());
-                },
-            });
-        clusterGroupRef.current = clusterGroup;
-
-        const selectedLocationKey = selectedTrip ? getLocationKey(selectedTrip.latitude, selectedTrip.longitude) : null;
-        // Sized for the selected state, so picking one never covers its neighbor.
-        const tripOffsets = spreadMarkers(mostRecentTrips.map((trip) => ({ latitude: trip.latitude, longitude: trip.longitude, size: activeTripMarkerSize(trip) })));
-        for (const [index, trip] of mostRecentTrips.entries()) {
-            const offset = tripOffsets[index];
-            const tripLocationKey = getLocationKey(trip.latitude, trip.longitude);
-            const isActive = selectedLocationKey !== null && selectedLocationKey === tripLocationKey;
-            const marker = L.marker([trip.latitude, nearbyLongitude(trip.longitude, map.getCenter().lng)], {
-                icon: createTripIcon(trip, isActive, offset),
-            });
-            (marker as unknown as { _trip: Trip })._trip = trip;
-            marker.on("click", () => {
+        tripsByPinRef.current.clear();
+        for (const trip of mapTrips) {
+            const locationKey = getLocationKey(trip.latitude, trip.longitude);
+            const active = locationKey === focusLocationKey;
+            const id = `trip:${locationKey}`;
+            tripsByPinRef.current.set(id, trip);
+            pins.push({
+                id,
+                kind: "trip",
+                label: trip.title,
+                latitude: trip.latitude,
+                longitude: trip.longitude,
+                size: tripMarkerSize(trip, active),
+                active,
+                icon: (offset) => createTripIcon(trip, active, offset),
+                onClick: fullScreenTrip ? undefined : () => {
                     const currentTrip = selectedTripRef.current;
-                    const currentMap = mapRef.current;
-                    if (currentTrip && currentTrip.trip_id === trip.trip_id && currentMap) {
-                        // Same trip clicked while already selected — clear any detail selection
-                        // and re-zoom to the full trip bounds without a refetch.
+                    if (currentTrip?.trip_id === trip.trip_id && mapRef.current) {
+                        // Already open: back to the whole trip, without a refetch.
                         setSelectedActivity(null);
                         setSelectedLodging(null);
                         lastFocusedDetailKeyRef.current = null;
                         lastFocusedLocationKeyRef.current = null;
-                        focusMapOnTrip(currentMap, currentTrip);
+                        focusMapOnTrip(mapRef.current, currentTrip);
                     } else {
-                        onSelectTripById(trip.trip_id);
+                        onSelectTripByIdRef.current(trip.trip_id);
                     }
-                });
-            clusterGroup.addLayer(marker);
-            tripMarkersRef.current.push(marker);
-            tripMarkersByLocationRef.current.set(tripLocationKey, { marker, trip, offset });
+                },
+            });
         }
 
-        map.addLayer(clusterGroup);
-        activeTripLocationRef.current = selectedTripRef.current
-            ? getLocationKey(selectedTripRef.current.latitude, selectedTripRef.current.longitude)
-            : null;
-    }, [trips, fullScreenTrip, setSelectedActivity, setSelectedLodging]);
+        const addStop = (
+            pin: Pick<MapPin, "id" | "label" | "className" | "popup" | "icon"> & { active: boolean; onClick: () => void },
+            type: "activity" | "stay",
+            stop: { latitude: number; longitude: number; thumbnail_url?: string | null },
+        ) => pins.push({
+            ...pin,
+            kind: "stop",
+            stop: type,
+            latitude: stop.latitude,
+            longitude: stop.longitude,
+            size: stopMarkerSize(stop, pin.active),
+        });
 
-    // Selection changes are frequent. Update only the affected marker icons instead
-    // of destroying and recreating the complete marker cluster.
-    useEffect(() => {
-        if (fullScreenTrip) return;
-
-        const previousKey = activeTripLocationRef.current;
-        const nextKey = selectedTrip ? getLocationKey(selectedTrip.latitude, selectedTrip.longitude) : null;
-        if (previousKey === nextKey) return;
-
-        if (previousKey) {
-            const previous = tripMarkersByLocationRef.current.get(previousKey);
-            if (previous) previous.marker.setIcon(createTripIcon(previous.trip, false, previous.offset));
-        }
-        if (nextKey) {
-            const next = tripMarkersByLocationRef.current.get(nextKey);
-            if (next) next.marker.setIcon(createTripIcon(next.trip, true, next.offset));
-        }
-        activeTripLocationRef.current = nextKey;
-    }, [selectedTrip, fullScreenTrip]);
-
-    useEffect(() => {
-        const map = mapRef.current;
-        if (!map) {
-            return;
-        }
-
-        clearMarkers(detailMarkersRef.current);
-        detailMarkersRef.current = [];
-
-        const focusTrip = fullScreenTrip ?? selectedTrip;
-        if (!focusTrip) {
-            return;
-        }
-
-        const activities = focusTrip.activities.filter(hasCoordinates);
-        const lodgings = focusTrip.lodgings.filter(hasCoordinates);
-        // Start past every trip pin at this spot, not just this trip's.
-        const tripPinsRight = Math.max(activeTripMarkerSize(focusTrip) / 2, ...[...tripMarkersByLocationRef.current.values()]
-            .filter(({ trip }) => isSamePlace(trip, focusTrip))
-            .map(({ trip, offset }) => offset[0] + activeTripMarkerSize(trip) / 2));
-        const offsets = spreadMarkers(
-            [...activities, ...lodgings].map(toMarkerSpot),
-            { latitude: focusTrip.latitude, longitude: focusTrip.longitude, size: tripPinsRight * 2 },
-        );
-
-        activities.forEach((activity, index) => {
-            const marker = L.marker([activity.latitude, nearbyLongitude(activity.longitude, map.getCenter().lng)], {
-                icon: createActivityIcon(activity, selectedActivity?.activity_id === activity.activity_id, offsets[index]),
-            })
-                .addTo(map)
-                .on("click", () => {
+        for (const activity of (focusTrip?.activities ?? []).filter(hasCoordinates)) {
+            const active = selectedActivity?.activity_id === activity.activity_id;
+            addStop({
+                id: `trip-activity:${activity.activity_id}`,
+                label: activity.title || "Activity",
+                active,
+                icon: (offset) => createActivityIcon(activity, active, offset),
+                onClick: () => {
                     setSelectedActivity(activity);
                     setSelectedLodging(null);
-                    map.flyTo([activity.latitude, activity.longitude], DETAIL_ZOOM, { duration: 0.9 });
-                });
-            detailMarkersRef.current.push(marker);
-        });
-
-        lodgings.forEach((lodging, index) => {
-            const marker = L.marker([lodging.latitude, nearbyLongitude(lodging.longitude, map.getCenter().lng)], {
-                icon: createLodgingIcon(lodging, selectedLodging?.lodge_id === lodging.lodge_id, offsets[activities.length + index]),
-            })
-                .addTo(map)
-                .on("click", () => {
+                    mapRef.current?.flyTo([activity.latitude, activity.longitude], DETAIL_ZOOM, { duration: 0.9 });
+                },
+            }, "activity", activity);
+        }
+        for (const lodging of (focusTrip?.lodgings ?? []).filter(hasCoordinates)) {
+            const active = selectedLodging?.lodge_id === lodging.lodge_id;
+            addStop({
+                id: `trip-stay:${lodging.lodge_id}`,
+                label: lodging.title || "Stay",
+                active,
+                icon: (offset) => createLodgingIcon(lodging, active, offset),
+                onClick: () => {
                     setSelectedActivity(null);
                     setSelectedLodging(lodging);
-                    map.flyTo([lodging.latitude, lodging.longitude], DETAIL_ZOOM, { duration: 0.9 });
-                });
-            detailMarkersRef.current.push(marker);
-        });
+                    mapRef.current?.flyTo([lodging.latitude, lodging.longitude], DETAIL_ZOOM, { duration: 0.9 });
+                },
+            }, "stay", lodging);
+        }
+
+        // Plan items. The user's own places carry negative ids; keys match the cards in the plans panel.
+        const addPlanStop = (
+            key: string,
+            type: "activity" | "stay",
+            stop: (TripActivity | TripLodging) & { latitude: number; longitude: number },
+            icon: (active: boolean, offset: [number, number]) => L.DivIcon,
+        ) => {
+            const kind = type === "activity" ? "Activity" : "Stay";
+            const active = key === openCollectionItemKey;
+            addStop({
+                id: `plan:${key}`,
+                label: [kind, stop.title].filter(Boolean).join(", "),
+                className: "plan-stop-marker",
+                active,
+                icon: (offset) => icon(active, offset),
+                onClick: () => onOpenCollectionItemRef.current?.(key, [[stop.latitude, stop.longitude]]),
+                popup: showCollectionPopups ? () => planStopPopup(stop, kind) : undefined,
+            }, type, stop);
+        };
+        for (const activity of (collectionActivities ?? []).filter(hasCoordinates)) {
+            const id = activity.activity_id;
+            addPlanStop(id < 0 ? `custom-${-id}` : `activity-${id}`, "activity", activity, (active, offset) => createActivityIcon(activity, active, offset));
+        }
+        for (const lodging of (collectionLodgings ?? []).filter(hasCoordinates)) {
+            const id = lodging.lodge_id;
+            addPlanStop(id < 0 ? `custom-${-id}` : `stay-${id}`, "stay", lodging, (active, offset) => createLodgingIcon(lodging, active, offset));
+        }
+
+        pinLayerRef.current?.setPins(pins);
     }, [
-        trips,
-        fullScreenTrip,
-        selectedTrip,
-        selectedActivity,
-        selectedLodging,
-        setSelectedActivity,
-        setSelectedLodging,
+        trips, fullScreenTrip, selectedTrip, selectedActivity, selectedLodging, setSelectedActivity, setSelectedLodging,
+        collectionActivities, collectionLodgings, openCollectionItemKey, showCollectionPopups,
     ]);
 
     useEffect(() => {
@@ -579,9 +511,6 @@ export default function MapView({
         const map = mapRef.current;
         if (!map) return;
 
-        collectionMarkersRef.current.forEach((m) => m.remove());
-        collectionMarkersRef.current = [];
-        collectionMarkersByKeyRef.current.clear();
         collectionRouteLinesRef.current.forEach((line) => line.remove());
         collectionRouteLinesRef.current = [];
 
@@ -594,38 +523,8 @@ export default function MapView({
             return;
         }
 
-        const points: [number, number][] = [];
+        const points = [...activities, ...lodgings].map((stop): [number, number] => [stop.latitude, stop.longitude]);
         collectionPointsRef.current = points;
-        const offsets = spreadMarkers([...activities, ...lodgings].map(toMarkerSpot));
-
-        const addStop = (
-            key: string,
-            kind: string,
-            stop: (TripActivity | TripLodging) & { latitude: number; longitude: number },
-            icon: (isActive: boolean) => L.DivIcon,
-        ) => {
-            const marker = L.marker([stop.latitude, nearbyLongitude(stop.longitude, map.getCenter().lng)], { icon: icon(false) }).addTo(map);
-            const label = [kind, stop.title].filter(Boolean).join(", ");
-            markPlanStop(marker, label, false);
-            const openCard = () => onOpenCollectionItemRef.current?.(key, [[stop.latitude, stop.longitude]]);
-            marker.on("click", openCard);
-            marker.on("keypress", (event) => {
-                if ((event as unknown as L.LeafletKeyboardEvent).originalEvent.key === "Enter") openCard();
-            });
-            if (showCollectionPopups) bindPlanStopPopup(marker, stop, kind);
-            collectionMarkersRef.current.push(marker);
-            collectionMarkersByKeyRef.current.set(key, { marker, label, icon });
-            points.push([stop.latitude, stop.longitude]);
-        };
-        // The user's own places carry negative ids here; keys match the cards in the plans panel.
-        activities.forEach((activity, index) => {
-            const id = activity.activity_id;
-            addStop(id < 0 ? `custom-${-id}` : `activity-${id}`, "Activity", activity, (isActive) => createActivityIcon(activity, isActive, offsets[index]));
-        });
-        lodgings.forEach((lodging, index) => {
-            const id = lodging.lodge_id;
-            addStop(id < 0 ? `custom-${-id}` : `stay-${id}`, "Stay", lodging, (isActive) => createLodgingIcon(lodging, isActive, offsets[activities.length + index]));
-        });
 
         for (const journey of routes) {
             if (!hasRouteCoordinates(journey)) continue;
@@ -656,21 +555,7 @@ export default function MapView({
                 }
             }
         }
-    }, [collectionActivities, collectionLodgings, collectionJourneys, collectionFocusKey, showCollectionPopups]);
-
-    // Highlight the open item's pin. Only its icon changes, so an open popup stays.
-    useEffect(() => {
-        const open = openCollectionItemKey ? collectionMarkersByKeyRef.current.get(openCollectionItemKey) : undefined;
-        if (!open) return;
-        open.marker.setIcon(open.icon(true)).setZIndexOffset(1000);
-        markPlanStop(open.marker, open.label, true);
-        return () => {
-            // Gone if the plan's markers were rebuilt meanwhile.
-            if (!open.marker.getElement()) return;
-            open.marker.setIcon(open.icon(false)).setZIndexOffset(0);
-            markPlanStop(open.marker, open.label, false);
-        };
-    }, [openCollectionItemKey, collectionActivities, collectionLodgings, collectionJourneys, collectionFocusKey, showCollectionPopups]);
+    }, [collectionActivities, collectionLodgings, collectionJourneys, collectionFocusKey]);
 
     useEffect(() => {
         const map = mapRef.current;

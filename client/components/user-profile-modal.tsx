@@ -1,15 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import Image from "next/image";
-import { X, Mail, GraduationCap, Trash2, Plus, Settings, Upload, Loader2, Pencil, Timer, Users } from "lucide-react";
+import { Trash2, Plus, Settings, Upload, Loader2, Pencil } from "lucide-react";
 import { ApiError, updateProfileSettings, uploadImage } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
+import Modal from "@/components/ui/modal";
 import ConfirmDialog from "@/components/confirm-dialog";
+import UserAvatar from "@/components/user-avatar";
 import { User } from "@/lib/api-types";
-import { formatTripDate, formatTripDuration, initialsFromName } from "@/lib/utils";
+import { cn, formatTripDate, formatTripDuration } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
-import { DEFAULT_FALLBACK_IMAGE, DEFAULT_PROFILE_BIO } from "@/lib/trip-constants";
+import { DEFAULT_FALLBACK_IMAGE } from "@/lib/trip-constants";
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -23,7 +25,6 @@ interface UserProfileModalProps {
     canEditProfile?: boolean;
     deletingTripId?: number | null;
     onDeleteTrip?: (tripId: number) => void;
-    expandFrom?: "top-right" | "left";
     notifiedTripIds?: Set<number>;
 }
 
@@ -37,27 +38,17 @@ export default function UserProfileModal({
     canEditProfile = false,
     deletingTripId = null,
     onDeleteTrip,
-    expandFrom = "top-right",
     notifiedTripIds,
 }: UserProfileModalProps) {
     const userId = useAuthStore((state) => state.user?.user_id);
     const signOut = useAuthStore((state) => state.signOut);
     const refreshMyProfile = useAuthStore((state) => state.refreshMyProfile);
     const refreshSession = useAuthStore((state) => state.refreshSession);
-    useEffect(() => {
-        function handleKeyDown(e: KeyboardEvent) {
-            if (e.key === "Escape") onClose();
-        }
-        document.addEventListener("keydown", handleKeyDown);
-        return () => document.removeEventListener("keydown", handleKeyDown);
-    }, [onClose]);
-
-    const animClass = expandFrom === "left" ? "modal-expand-left" : "modal-expand";
 
     const [displayState, setDisplayState] = useState(() => ({
         name: profile.name || "Traveler",
         university: profile.college || "—",
-        bio: profile.bio || DEFAULT_PROFILE_BIO,
+        bio: profile.bio || "",
         imageUrl: profile.profile_image_url,
     }));
     const [formState, setFormState] = useState(() => ({
@@ -78,7 +69,6 @@ export default function UserProfileModal({
         isLoading: false,
         error: "",
     });
-    const [profileImageFailed, setProfileImageFailed] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [tripToDelete, setTripToDelete] = useState<{ id: number; title: string } | null>(null);
 
@@ -86,7 +76,7 @@ export default function UserProfileModal({
         setDisplayState({
             name: profile.name || "Traveler",
             university: profile.college || "—",
-            bio: profile.bio || DEFAULT_PROFILE_BIO,
+            bio: profile.bio || "",
             imageUrl: profile.profile_image_url,
         });
         setFormState((current) => {
@@ -108,7 +98,6 @@ export default function UserProfileModal({
             isLoading: false,
             error: "",
         });
-        setProfileImageFailed(false);
         setSaveState({ isSaving: false, error: "", success: "" });
         setSettingsOpen(false);
     }, [profile.bio, profile.profile_image_url, profile.name, profile.college]);
@@ -123,12 +112,6 @@ export default function UserProfileModal({
 
     const normalizedUniversity = displayState.university.trim();
     const hasSchool = normalizedUniversity !== "" && normalizedUniversity !== "—";
-    const profileImageUrl = (displayState.imageUrl || "").trim();
-    const showProfileImage = Boolean(profileImageUrl) && !profileImageFailed;
-    const displayInitials = useMemo(
-        () => initialsFromName(displayState.name.trim() || profile.name || profile.initials),
-        [displayState.name, profile.initials, profile.name],
-    );
 
     useEffect(() => {
         if (!settingsOpen || hasSchool || formState.collegeInput.trim().length < 2) {
@@ -192,7 +175,6 @@ export default function UserProfileModal({
                 profileImagePreviewUrl: file ? URL.createObjectURL(file) : null,
             };
         });
-        setProfileImageFailed(false);
     }
 
     async function handleSaveSettings() {
@@ -201,7 +183,7 @@ export default function UserProfileModal({
         try {
             const trimmedName = formState.nameInput.trim();
             if (!trimmedName) {
-                setSaveState({ isSaving: false, error: "Username is required.", success: "" });
+                setSaveState({ isSaving: false, error: "Name is required.", success: "" });
                 return;
             }
 
@@ -272,8 +254,7 @@ export default function UserProfileModal({
                 results: [],
                 isOpen: false,
             }));
-            setProfileImageFailed(false);
-
+    
             await refreshSession();
             await refreshMyProfile(profile.user_id);
             setSaveState((current) => ({ ...current, success: "Profile updated.", error: "" }));
@@ -290,104 +271,60 @@ export default function UserProfileModal({
 
     return (
         <>
-            {/* Backdrop */}
-            <div className="backdrop-fade fixed inset-0 z-[1500] bg-foreground/10 backdrop-blur-sm" onClick={onClose} />
-
-            {/* Modal */}
-            <div className={`${animClass} fixed inset-3 sm:inset-6 z-[1600] flex max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex-col rounded-2xl bg-card border border-border shadow-2xl overflow-hidden`}>
-                <div className="absolute right-5 top-5 z-10 flex items-center gap-2">
-                    {canEditProfile ? (
-                        <button
-                            onClick={() => {
-                                setSettingsOpen((current) => !current);
-                                setSaveState((current) => ({ ...current, error: "", success: "" }));
-                            }}
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary transition-all duration-200 hover:bg-border hover:shadow-sm"
-                            aria-label="Open profile settings"
-                        >
-                            <Settings className="h-4 w-4 text-muted-foreground" />
-                        </button>
-                    ) : null}
-                    <button
-                        onClick={onClose}
-                        className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary transition-all duration-200 hover:bg-border hover:shadow-sm"
-                        aria-label="Close profile"
+            <Modal
+                onClose={onClose}
+                size={settingsOpen ? "md" : "xl"}
+                title={displayState.name}
+                subtitle={[profile.email, hasSchool && displayState.university].filter(Boolean).join(" · ")}
+                closeLabel="Close profile"
+                leading={<UserAvatar name={displayState.name} image={(displayState.imageUrl || "").trim()} size={48} />}
+                actions={canEditProfile && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => {
+                            setSettingsOpen((current) => !current);
+                            setSaveState((current) => ({ ...current, error: "", success: "" }));
+                        }}
+                        aria-label="Profile settings"
+                        aria-pressed={settingsOpen}
+                        className={cn("rounded-full text-muted-foreground", settingsOpen && "bg-secondary text-foreground")}
                     >
-                        <X className="h-4 w-4 text-muted-foreground" />
-                    </button>
-                </div>
-
-                {/* Sticky profile header */}
-                <div className="flex-shrink-0 border-b border-border px-5 sm:px-10 pt-5 sm:pt-10 pb-6">
-                    <div className="flex items-start gap-4 sm:gap-6">
-                        <div className="relative flex h-14 w-14 sm:h-20 sm:w-20 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-primary to-primary/80 text-xl sm:text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/20">
-                            {showProfileImage ? (
-                                <Image
-                                    src={profileImageUrl}
-                                    alt={`${displayState.name} profile photo`}
-                                    fill
-                                    sizes="80px"
-                                    priority
-                                    className="object-cover"
-                                    onError={() => setProfileImageFailed(true)}
-                                />
-                            ) : (
-                                displayInitials
-                            )}
-                        </div>
-                        <div className="flex flex-col gap-1 pt-1">
-                            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-                                {displayState.name}
-                            </h1>
-                            {profile.email && <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                                <Mail className="h-3.5 w-3.5 flex-shrink-0" />
-                                {profile.email}
-                            </p>}
-                            {hasSchool && <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                                <GraduationCap className="h-3.5 w-3.5 flex-shrink-0" />
-                                {displayState.university}
-                            </p>}
-                        </div>
-                    </div>
-                    <p className="mt-4 max-w-2xl text-sm leading-relaxed text-foreground/75">
-                        {(displayState.bio || "").trim() || DEFAULT_PROFILE_BIO}
-                    </p>
-                </div>
-
-                {/* Scrollable content */}
-                <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6">
+                        <Settings />
+                    </Button>
+                )}
+            >
                     {canEditProfile && settingsOpen ? (
-                        <div className="mb-6 rounded-2xl border border-border/50 bg-background/80 p-4 sm:p-5">
-                            <h2 className="text-sm font-semibold text-foreground">Profile Settings</h2>
-                            <div className="mt-4 grid gap-4">
+                            <div className="grid gap-4">
                                 <label className="grid gap-2">
-                                    <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
-                                        Username
+                                    <span className="text-xs font-medium text-muted-foreground">
+                                        Name
                                     </span>
                                     <input
                                         value={formState.nameInput}
                                         onChange={(event) => setFormState((current) => ({ ...current, nameInput: event.target.value }))}
-                                        className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary"
+                                        className="app-field h-10"
                                         placeholder="Your name"
                                     />
                                 </label>
 
                                 <label className="grid gap-2">
-                                    <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
+                                    <span className="text-xs font-medium text-muted-foreground">
                                         Bio
                                     </span>
                                     <textarea
                                         value={formState.bioInput}
                                         onChange={(event) => setFormState((current) => ({ ...current, bioInput: event.target.value }))}
-                                        rows={4}
+                                        rows={3}
                                         placeholder="Tell people what kind of trips and experiences you enjoy."
-                                        className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+                                        className="app-field resize-none py-2"
                                     />
                                 </label>
 
                                 <div className="grid gap-2">
-                                    <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
-                                        Profile Picture
+                                    <span className="text-xs font-medium text-muted-foreground">
+                                        Photo
                                     </span>
                                     <div className="flex items-center gap-3">
                                         <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground transition-colors hover:bg-secondary/50">
@@ -400,30 +337,20 @@ export default function UserProfileModal({
                                                 onChange={handleProfileImageChange}
                                             />
                                         </label>
-                                        {formState.profileImageFile ? (
-                                            <span className="truncate text-xs text-muted-foreground">
-                                                {formState.profileImageFile.name}
-                                            </span>
-                                        ) : null}
-                                    </div>
-                                    {formState.profileImagePreviewUrl ? (
-                                        <div className="flex items-center gap-2">
+                                        {formState.profileImagePreviewUrl ? (
                                             <img
                                                 src={formState.profileImagePreviewUrl}
                                                 alt="New profile preview"
-                                                className="h-12 w-12 rounded-full border border-border object-cover"
+                                                className="h-10 w-10 rounded-full border border-border object-cover"
                                             />
-                                            <span className="text-xs text-muted-foreground">
-                                                New photo selected. Save to apply.
-                                            </span>
-                                        </div>
-                                    ) : null}
+                                        ) : null}
+                                    </div>
                                 </div>
 
                                 {!hasSchool ? (
                                     <div className="grid gap-2">
-                                        <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
-                                            Add School
+                                        <span className="text-xs font-medium text-muted-foreground">
+                                            School
                                         </span>
                                         <div className="relative">
                                             <input
@@ -440,7 +367,7 @@ export default function UserProfileModal({
                                                     }, 120);
                                                 }}
                                                 placeholder="Search your school"
-                                                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary"
+                                                className="app-field h-10"
                                             />
                                             {collegeLookupState.isOpen && (
                                                 <div className="absolute z-20 mt-1 max-h-44 w-full overflow-y-auto rounded-md border border-border bg-card shadow-lg">
@@ -475,11 +402,7 @@ export default function UserProfileModal({
                                             )}
                                         </div>
                                     </div>
-                                ) : (
-                                    <p className="text-xs text-muted-foreground">
-                                        School is already set to <span className="font-medium text-foreground">{displayState.university}</span>.
-                                    </p>
-                                )}
+                                ) : null}
 
                                 <div className="flex flex-wrap items-center gap-2 pt-1">
                                     <Button
@@ -494,16 +417,17 @@ export default function UserProfileModal({
                                                 Saving...
                                             </>
                                         ) : (
-                                            "Save Changes"
+                                            "Save changes"
                                         )}
                                     </Button>
                                     <Button
                                         type="button"
-                                        variant="outline"
+                                        variant="ghost"
                                         size="sm"
+                                        className="ml-auto"
                                         onClick={() => void signOut()}
                                     >
-                                        Logout
+                                        Sign out
                                     </Button>
                                 </div>
                                 {saveState.error ? (
@@ -513,14 +437,10 @@ export default function UserProfileModal({
                                     <p className="text-xs font-medium text-success">{saveState.success}</p>
                                 ) : null}
                             </div>
-                        </div>
-                    ) : null}
-
-                    {/* Trips */}
-                    {(canManageTrips || (profile.trips || []).length > 0) && (
-                        <h2 className="mb-4 text-xs font-medium uppercase tracking-widest text-muted-foreground">
-                            Trips
-                        </h2>
+                    ) : (
+                    <>
+                    {displayState.bio.trim() && (
+                        <p className="mb-5 max-w-2xl text-sm leading-relaxed text-foreground/80">{displayState.bio}</p>
                     )}
                     {canManageTrips || (profile.trips || []).length > 0 ? (
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -534,7 +454,7 @@ export default function UserProfileModal({
                                     className="group flex aspect-[4/3] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border/50 bg-background text-muted-foreground transition-all duration-200 hover:border-primary/40 hover:bg-primary/5 hover:text-primary hover:shadow-sm"
                                 >
                                     <Plus className="h-6 w-6" />
-                                    <span className="text-sm font-medium">Add Trip</span>
+                                    <span className="text-sm font-medium">Add trip</span>
                                 </button>
                             )}
                             {profile.trips?.map((trip) => (
@@ -567,24 +487,16 @@ export default function UserProfileModal({
                                                 {trip.title}
                                             </p>
                                             <p className="mt-0.5 text-xs text-muted-foreground">
-                                                {formatTripDate(trip.date || "")}
+                                                {[
+                                                    formatTripDate(trip.date || ""),
+                                                    formatTripDuration(trip.duration),
+                                                    profile.user_id && trip.owner_user_id !== profile.user_id && trip.collaborators?.some((c) => c.user_id === profile.user_id) && "Collaborator",
+                                                ].filter(Boolean).join(" · ")}
                                             </p>
-                                            <div className="mt-1 flex flex-wrap gap-1">
-                                                <p className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                                                    <Timer className="h-3 w-3" />
-                                                    {formatTripDuration(trip.duration)}
-                                                </p>
-                                                {profile.user_id && trip.owner_user_id !== profile.user_id && trip.collaborators?.some((c) => c.user_id === profile.user_id) && (
-                                                    <p className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-600">
-                                                        <Users className="h-3 w-3" />
-                                                        Collaborator
-                                                    </p>
-                                                )}
-                                            </div>
                                         </div>
                                     </button>
                                     {canManageTrips ? (
-                                        <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+                                        <div className="absolute right-2 top-2 z-10 flex items-center gap-1 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
                                             <button
                                                 type="button"
                                                 onClick={(event) => {
@@ -619,8 +531,9 @@ export default function UserProfileModal({
                     ) : (
                         <p className="text-sm text-muted-foreground">No trips posted yet.</p>
                     )}
-                </div>
-            </div>
+                    </>
+                    )}
+            </Modal>
 
             <ConfirmDialog
                 open={!!tripToDelete}

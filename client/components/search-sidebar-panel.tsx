@@ -139,11 +139,10 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                 </button>
             </div>
             <ScrollArea className="flex-1 min-h-0 bg-secondary">
-                <div className="flex flex-col px-4 pb-4 pt-2">
-                    {noFiltersOrQuery && (recentSearches.length > 0 || availableTags.length > 0) && (
-                        <section aria-labelledby="discover-heading" className="border-b border-border/40 pb-4 pt-2">
-                            <h2 id="discover-heading" className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Discover</h2>
-                            <div className="mt-3 flex flex-wrap gap-2">
+                <div className="flex flex-col px-4 pb-4 pt-2 max-md:pb-28">
+                    {noFiltersOrQuery && !filtersOpen && (recentSearches.length > 0 || availableTags.length > 0) && (
+                        <section aria-label="Suggestions" className="py-2">
+                            <div className="flex flex-wrap gap-2">
                                 {recentSearches.map((item) => (
                                     <button key={item} type="button" onClick={() => onQueryChange(item)} className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium hover:border-primary/30 hover:bg-primary/5">
                                         {item}
@@ -158,11 +157,12 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                         </section>
                     )}
                     {/* Filters */}
-                    <div className="flex flex-col gap-0">
+                    <div className="relative flex flex-col gap-0">
                         <button
                             type="button"
                             onClick={() => setFiltersOpen((o) => !o)}
-                            className="group -mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-md px-2 py-3 transition-colors hover:bg-card mb-2"
+                            aria-expanded={filtersOpen}
+                            className="group -mx-2 mb-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-md px-2 py-3 transition-colors hover:bg-card"
                         >
                             <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-muted-foreground">
                                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -173,21 +173,13 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                     </span>
                                 )}
                             </div>
-                            <div className="flex items-center gap-2">
-                                {hasActiveFilters && filtersOpen && (
-                                    <span
-                                        role="button"
-                                        tabIndex={0}
-                                        onClick={(e) => { e.stopPropagation(); clearFilters(); }}
-                                        onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); clearFilters(); } }}
-                                        className="text-xs text-primary hover:underline"
-                                    >
-                                        Clear all
-                                    </span>
-                                )}
-                                <ChevronDown className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 group-hover:text-foreground ${filtersOpen ? "rotate-180" : ""}`} />
-                            </div>
+                            <ChevronDown className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 group-hover:text-foreground ${filtersOpen ? "rotate-180" : ""}`} />
                         </button>
+                        {hasActiveFilters && (
+                            <button type="button" onClick={clearFilters} className="absolute right-6 top-3 text-xs text-primary hover:underline">
+                                Clear all
+                            </button>
+                        )}
 
                         {filtersOpen && (
                             <>
@@ -270,8 +262,9 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                         <CalendarRange className="h-3 w-3" />
                                         Date
                                     </p>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div className="flex gap-1">
+                                    <div className="grid gap-2 sm:grid-cols-2">
+                                        <div className="flex items-center gap-1">
+                                            <span className="text-xs text-muted-foreground">From</span>
                                             <select
                                                 value={fromMonth}
                                                 onChange={(e) => setFromPart(e.target.value, fromYear)}
@@ -295,7 +288,8 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                                 ))}
                                             </select>
                                         </div>
-                                        <div className="flex gap-1">
+                                        <div className="flex items-center gap-1">
+                                            <span className="text-xs text-muted-foreground">To</span>
                                             <select
                                                 value={toMonth}
                                                 onChange={(e) => {
@@ -331,11 +325,8 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                         )}
                     </div>
 
-                    <div className="border-t border-border mb-4" />
-
-                    {/* Nothing to sort until there is a search */}
-                    {!noFiltersOrQuery && <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">Results</span>
+                    <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">{noFiltersOrQuery ? "On the map" : "Results"}</span>
                         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                             <ArrowUpDown className="h-3 w-3" />
                             <select
@@ -349,19 +340,12 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                 <option value="liked">Most liked</option>
                             </select>
                         </label>
-                    </div>}
+                    </div>
                     <div className="flex flex-col gap-3">
-                        {noFiltersOrQuery ? (
-                            <div className="flex flex-col items-center gap-2 py-6 text-center">
-                                <Search className="h-8 w-8 text-muted-foreground/40" />
-                                <p className="text-sm text-muted-foreground">
-                                    Type to search by title, username, activity, or place.
-                                </p>
-                            </div>
-                        ) : searchResults.length === 0 ? (
+                        {searchResults.length === 0 ? (
                             <div className="flex flex-col items-center gap-2 py-6 text-center">
                                 <p className="text-sm font-medium text-foreground">No trips found</p>
-                                <p className="text-xs text-muted-foreground">Try adjusting your filters.</p>
+                                <p className="text-xs text-muted-foreground">{noFiltersOrQuery ? "Move the map to look somewhere else." : "Try fewer filters or another place."}</p>
                             </div>
                         ) : (
                             searchResults.map(({ trip, matchedActivities, matchedLodgings }) => {

@@ -6,8 +6,8 @@ import { unwrapPoints } from "@/lib/map-geography";
 import "leaflet/dist/leaflet.css";
 
 import type { SharedPlan } from "@/lib/api-client";
-import { spreadMarkers } from "@/lib/marker-layout";
 import { createActivityIcon, createLodgingIcon, stopMarkerSize } from "@/components/map-icons";
+import { PinLayer, type MapPin } from "@/components/pin-layer";
 
 interface MapPoint {
     kind: "activity" | "lodging";
@@ -96,59 +96,32 @@ export default function SharedPlanMap({ plan }: { plan: SharedPlan }) {
         const points = pointsRef.current ?? [];
         const bounds: [number, number][] = [];
         const positions = unwrapPoints(points.map((point) => [point.latitude, point.longitude]));
-        const offsets = spreadMarkers(points.map((point) => ({
-            latitude: point.latitude,
-            longitude: point.longitude,
-            size: stopMarkerSize({ thumbnail_url: point.thumbnailUrl }),
-        })));
-        for (const [index, point] of points.entries()) {
-            const marker = L.marker(positions[index], {
-                icon:
-                    point.kind === "activity"
-                        ? createActivityIcon(
-                              { activity_id: 0, trip_id: 0, address: null, thumbnail_url: point.thumbnailUrl ?? null, title: point.title, location: null, description: null, latitude: point.latitude, longitude: point.longitude, cost: null },
-                              false,
-                              offsets[index],
-                          )
-                        : createLodgingIcon(
-                              { lodge_id: 0, trip_id: 0, address: null, thumbnail_url: point.thumbnailUrl ?? null, title: point.title, description: null, latitude: point.latitude, longitude: point.longitude, cost: null },
-                              false,
-                              offsets[index],
-                          ),
-            }).addTo(map);
-
-            marker.on("mouseover", function (this: L.Marker) {
-                const el = this.getElement();
-                const visual = el?.firstElementChild as HTMLElement | null;
-                if (visual) {
-                    visual.style.transition = "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)";
-                    visual.style.transform = "scale(1.2)";
-                    this.setZIndexOffset(1000);
-                }
-            });
-            marker.on("mouseout", function (this: L.Marker) {
-                const el = this.getElement();
-                const visual = el?.firstElementChild as HTMLElement | null;
-                if (visual) {
-                    visual.style.transform = "scale(1)";
-                    this.setZIndexOffset(0);
-                }
-            });
-
+        bounds.push(...positions);
+        new PinLayer(map).setPins(points.map((point): MapPin => {
             const cardId = `shared-stop-${point.groupIndex}-${point.kind}-${point.itemIndex}`;
-            marker.on("click", function () {
-                const card = document.getElementById(cardId);
-                if (card) {
+            const stop = { trip_id: 0, address: null, thumbnail_url: point.thumbnailUrl ?? null, title: point.title, description: null, latitude: point.latitude, longitude: point.longitude, cost: null };
+            return {
+                id: cardId,
+                kind: "stop",
+                stop: point.kind === "activity" ? "activity" : "stay",
+                label: point.title,
+                latitude: point.latitude,
+                longitude: point.longitude,
+                size: stopMarkerSize(stop),
+                icon: (offset) => point.kind === "activity"
+                    ? createActivityIcon({ ...stop, activity_id: 0, location: null }, false, offset)
+                    : createLodgingIcon({ ...stop, lodge_id: 0 }, false, offset),
+                onClick: () => {
+                    const card = document.getElementById(cardId);
+                    if (!card) return;
                     card.scrollIntoView({ behavior: "smooth", block: "center" });
                     card.classList.remove("shared-stop-highlight");
                     void card.offsetWidth;
                     card.classList.add("shared-stop-highlight");
                     card.addEventListener("animationend", () => card.classList.remove("shared-stop-highlight"), { once: true });
-                }
-            });
-
-            bounds.push(positions[index]);
-        }
+                },
+            };
+        }));
 
         if (bounds.length > 0) {
             const fitBounds = L.latLngBounds(bounds);

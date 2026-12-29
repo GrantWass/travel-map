@@ -23,7 +23,6 @@ const STOP_KIND_CONFIG = {
     titlePlaceholder: "Name this stay",
     notesPlaceholder: "What made this place good (or bad)?",
     emptyMessage: "Add hotels, campgrounds, or anywhere you stayed.",
-    emptyPreviewMessage: "No stays added.",
     untitledLabel: "Untitled stay",
     noNotesLabel: "No stay notes yet.",
   },
@@ -32,7 +31,6 @@ const STOP_KIND_CONFIG = {
     titlePlaceholder: "Name this activity",
     notesPlaceholder: "What should people know before going?",
     emptyMessage: "Add museums, hikes, restaurants, or events.",
-    emptyPreviewMessage: "No activities added.",
     untitledLabel: "Untitled activity",
     noNotesLabel: "No activity notes yet.",
   },
@@ -377,13 +375,13 @@ export function StopPreviewList({
 }) {
   const config = STOP_KIND_CONFIG[kind];
   const previewStops = stops.filter(hasStopContent);
+  if (previewStops.length === 0) return null;
 
   return (
     <div>
       <p className="font-semibold text-foreground">
         {kind === "activity" ? "Activities" : "Stays"} ({previewStops.length})
       </p>
-      {previewStops.length > 0 ? (
         <div className="mt-2 space-y-2">
           {previewStops.map((stop) => (
             <article key={stop.id} className="rounded-xl border border-border bg-card p-2">
@@ -412,9 +410,6 @@ export function StopPreviewList({
             </article>
           ))}
         </div>
-      ) : (
-        <p className="mt-1 text-muted-foreground">{config.emptyPreviewMessage}</p>
-      )}
     </div>
   );
 }

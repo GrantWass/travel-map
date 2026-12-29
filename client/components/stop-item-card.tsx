@@ -55,25 +55,19 @@ export const ACTIVITY_CARD_CONFIG: StopCardConfig = {
 /** Shared "Places" / "Activities" section: heading + cards or hidden if empty. */
 export function StopSection({
     title,
-    emptyMessage,
     children,
 }: {
     title: ReactNode;
-    emptyMessage?: string;
     children?: ReactNode;
 }) {
     const hasItems = Array.isArray(children) ? children.length > 0 : Boolean(children);
-    if (!hasItems && !emptyMessage) return null;
+    if (!hasItems) return null;
     return (
         <div className="flex min-w-0 max-w-full flex-col gap-3">
             <h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-muted-foreground">
                 {title}
             </h3>
-            {hasItems ? children : (
-                <p className="rounded-xl border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-                    {emptyMessage}
-                </p>
-            )}
+            {children}
         </div>
     );
 }

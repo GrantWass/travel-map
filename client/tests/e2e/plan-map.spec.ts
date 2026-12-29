@@ -30,7 +30,7 @@ test.beforeEach(({}, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("desktop"), "The plan and the map are side by side on desktop");
 });
 
-test("stops at one address sit side by side, and the map follows the open item", async ({ page }) => {
+test("stops group when zoomed out, sit side by side up close, and the map follows the open item", async ({ page }) => {
   await openChicago(page);
   const hotel = page.locator('.plan-stop-marker[aria-label="Stay, Hotel"]');
   const zoo = page.locator('.plan-stop-marker[aria-label="Activity, Zoo"]');
@@ -39,8 +39,14 @@ test("stops at one address sit side by side, and the map follows the open item",
     const area = (await page.locator(".leaflet-container").boundingBox())!;
     return box ? Math.hypot(box.x + box.width / 2 - area.x - area.width / 2, box.y + box.height / 2 - area.y - area.height / 2) : Infinity;
   };
+  // The hotel and the bar share an address: one pin says so, and opens up on a click.
+  const group = page.getByRole("button", { name: /^2 places: / });
+  await expect(group).toBeVisible();
+  await expect(hotel).toHaveCount(0);
+  await page.waitForTimeout(1500); // the opening flight
+  await group.click();
   await expect(hotel).toBeVisible();
-  // Read both at once: the map may still be flying to the plan.
+  await expect(group).toHaveCount(0);
   const [a, b] = await page.evaluate(() => ["Stay, Hotel", "Activity, Rooftop bar"].map((label) => {
     const { x, y, width } = document.querySelector(`.plan-stop-marker[aria-label="${label}"]`)!.getBoundingClientRect();
     return { x, y, width };
@@ -50,11 +56,10 @@ test("stops at one address sit side by side, and the map follows the open item",
 
   // The whole plan is framed without a button, opening an item centers it, closing goes back.
   await expect(page.getByRole("button", { name: "Center plan on map" })).toHaveCount(0);
-  await expect.poll(() => distanceFromCenter(zoo)).toBeGreaterThan(100);
   await page.getByText("Zoo", { exact: true }).click();
   await expect.poll(() => distanceFromCenter(zoo)).toBeLessThan(5);
   await page.getByText("Zoo", { exact: true }).click();
-  await expect(hotel).toBeInViewport();
+  await expect(group).toBeInViewport();
   await expect.poll(() => distanceFromCenter(zoo)).toBeGreaterThan(100);
 
 });
@@ -63,7 +68,11 @@ test("a pin opens its card, even inside a collapsed plan", async ({ page }) => {
   await openChicago(page);
   const card = (title: string) => page.getByRole("button", { name: new RegExp(title) }).and(page.locator('[id^="plan-item-"]'));
   const bar = page.locator('.plan-stop-marker[aria-label="Activity, Rooftop bar"]');
+  const group = page.getByRole("button", { name: /^2 places: / });
   await page.waitForTimeout(1500); // the opening flight
+  await group.focus();
+  await page.keyboard.press("Enter");
+  await expect(bar).toBeVisible();
   await bar.click();
   await expect(card("Rooftop bar").getByRole("button", { name: "Edit" })).toBeVisible();
   await expect(bar).toHaveAttribute("aria-current", "true");
@@ -81,6 +90,7 @@ test("a pin opens its card, even inside a collapsed plan", async ({ page }) => {
   await page.getByRole("button", { name: "Collapse Chicago" }).click();
   await expect(card("Hotel")).toHaveCount(0);
   await page.waitForTimeout(1500);
+  await group.click();
   await hotel.click();
   await expect(card("Hotel").getByRole("button", { name: "Edit" })).toBeInViewport();
 });

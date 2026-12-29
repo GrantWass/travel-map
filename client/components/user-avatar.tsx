@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import Image from "next/image";
 import { initialsFromName } from "@/lib/utils";
 
@@ -12,9 +15,10 @@ export default function UserAvatar({
   size?: number;
   className?: string;
 }) {
+  const [failedImage, setFailedImage] = useState<string | null>(null);
   const initials = name ? initialsFromName(name) : "?";
 
-  if (image) {
+  if (image && image !== failedImage) {
     return (
       <div
         style={{ width: size, height: size }}
@@ -25,6 +29,7 @@ export default function UserAvatar({
           alt={`${name} avatar`}
           width={size}
           height={size}
+          onError={() => setFailedImage(image)}
           className="h-full w-full object-cover"
         />
       </div>

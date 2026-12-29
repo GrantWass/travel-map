@@ -107,12 +107,14 @@ function truncateTripMarkerTitle(value: string, maxLength: number): string {
 const STOP_PHOTO_SIZE = 48;
 const STOP_GLYPH_SIZE = 32;
 
-export function stopMarkerSize(stop: { thumbnail_url?: string | null }): number {
-    return markerImageUrl(stop.thumbnail_url || "") ? STOP_PHOTO_SIZE : STOP_GLYPH_SIZE;
+export function stopMarkerSize(stop: { thumbnail_url?: string | null }, isActive = false): number {
+    const hasPhoto = Boolean(markerImageUrl(stop.thumbnail_url || ""));
+    return isActive ? (hasPhoto ? 56 : 38) : (hasPhoto ? STOP_PHOTO_SIZE : STOP_GLYPH_SIZE);
 }
 
-export function activeTripMarkerSize(trip: Trip): number {
-    return markerImageUrl(trip.thumbnail_url || "") ? 80 : 38;
+export function tripMarkerSize(trip: Trip, isActive: boolean): number {
+    const hasPhoto = Boolean(markerImageUrl(trip.thumbnail_url || ""));
+    return isActive ? (hasPhoto ? 80 : 38) : (hasPhoto ? 64 : 32);
 }
 
 /** Centers an icon on its location, shifted by `offset` when it shares the spot. */
@@ -167,14 +169,10 @@ export function createTripIcon(trip: Trip, isActive: boolean, offset: MarkerOffs
 }
 
 const CLUSTER_SIZE = 72;
+const STOP_GROUP_SIZE = 40;
 
-export function createClusterIcon(trip: Trip, count: number): L.DivIcon {
-    const safeAltTitle = escapeHtml(trip.title);
-    const safeLabelTitle = escapeHtml(truncateTripMarkerTitle(trip.title, MAP_MARKER_TITLE_MAX_CHARS));
-    const imageUrl = markerImageUrl(trip.thumbnail_url || "");
-    const size = imageUrl ? CLUSTER_SIZE : 48;
-
-    const countBadge = `<div style="
+function countBadge(count: number): string {
+    return `<div style="
         position:absolute;top:-6px;right:-6px;
         min-width:20px;height:20px;padding:0 5px;border-radius:10px;
         background:${MARKER_POPUP_BADGE_COLOR};border:2px solid ${MARKER_PRIMARY_COLOR};
@@ -182,6 +180,34 @@ export function createClusterIcon(trip: Trip, count: number): L.DivIcon {
         font-size:10px;font-weight:700;color:${MARKER_PRIMARY_COLOR};font-family:system-ui,sans-serif;
         box-shadow:0 1px 4px ${MARKER_SHADOW};line-height:1;box-sizing:border-box;
     ">${count}</div>`;
+}
+
+/** The same icon, showing how many pins sit at this spot. */
+export function withCount(icon: L.DivIcon, count: number): L.DivIcon {
+    return L.divIcon({ ...icon.options, html: `<div style="position:relative;width:100%;height:100%;">${icon.options.html}${countBadge(count)}</div>` });
+}
+
+/** Several plan or trip stops: a count, ringed in the colors of what's inside. */
+export function createStopGroupIcon(activityCount: number, count: number): L.DivIcon {
+    const share = Math.round((activityCount / count) * 100);
+    return L.divIcon({
+        className: "stop-group-marker",
+        html: `
+    <div style="width:${STOP_GROUP_SIZE}px;height:${STOP_GROUP_SIZE}px;padding:5px;box-sizing:border-box;border-radius:50%;cursor:pointer;
+        background:conic-gradient(${ACTIVITY_PIN_COLOR} 0 ${share}%,${MARKER_POPUP_BADGE_COLOR} ${share}% 100%);
+        box-shadow:0 0 0 2px ${MARKER_PRIMARY_COLOR},0 2px 10px 2px ${MARKER_SHADOW};">
+        <div style="width:100%;height:100%;border-radius:50%;background:${MARKER_PRIMARY_COLOR};display:flex;align-items:center;justify-content:center;
+            font-size:14px;font-weight:700;line-height:1;color:#292014;font-family:system-ui,sans-serif;">${count}</div>
+    </div>`,
+        ...iconPlacement(STOP_GROUP_SIZE, [0, 0]),
+    });
+}
+
+export function createClusterIcon(trip: Trip, count: number): L.DivIcon {
+    const safeAltTitle = escapeHtml(trip.title);
+    const safeLabelTitle = escapeHtml(truncateTripMarkerTitle(trip.title, MAP_MARKER_TITLE_MAX_CHARS));
+    const imageUrl = markerImageUrl(trip.thumbnail_url || "");
+    const size = imageUrl ? CLUSTER_SIZE : 48;
 
     return L.divIcon({
         className: "cluster-photo-marker",
@@ -200,7 +226,7 @@ export function createClusterIcon(trip: Trip, count: number): L.DivIcon {
             color:${MARKER_PRIMARY_COLOR};font-size:10px;font-weight:600;font-family:system-ui,sans-serif;
         ">${safeLabelTitle}</div>
     </div>` : pinGlyphSvg(size)}
-    ${countBadge}
+    ${countBadge(count)}
 </div>`,
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],

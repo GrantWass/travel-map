@@ -19,7 +19,7 @@ require.extensions['.ts'] = (mod, filename) => mod._compile(ts.transpileModule(f
 }).outputText, filename);
 
 const { linkSiteName, parseBookingLink, describeParsedLink } = require('../../lib/booking-link.ts');
-const { spreadMarkers } = require('../../lib/marker-layout.ts');
+const { layoutPins, pinScale } = require('../../lib/marker-layout.ts');
 const { placeDatedTravel, layoutLanes, findConflicts, quietOvernightHours, hourScale, withStart, withEnd, withValidEnd } = require('../../lib/itinerary-layout.ts');
 
 test('links are labelled by site', () => {
@@ -122,21 +122,39 @@ test('edited times always end after they start', () => {
   assert.equal(withValidEnd({ ...bus, startTime: '23:30', endTime: '00:30' }).endDayDate, '2027-05-15');
 });
 
-test('markers at one address sit side by side without touching; others stay put', () => {
-  const at = (latitude, longitude, size = 32) => ({ latitude, longitude, size });
-  assert.deepEqual(spreadMarkers([at(41.88, -87.63), at(41.89, -87.62)]), [[0, 0], [0, 0]]);
-  assert.deepEqual(spreadMarkers([at(41.88, -87.63), at(41.89, -87.62), at(41.88, -87.63)]), [[-19, 0], [0, 0], [19, 0]]);
-  // The same building geocoded a few metres apart, and across the date line.
-  assert.notDeepEqual(spreadMarkers([at(41.88, -87.63), at(41.88005, -87.63005)])[0], [0, 0]);
-  assert.notDeepEqual(spreadMarkers([at(-17, 180), at(-17, -180)])[0], [0, 0]);
+test('pins group when zoomed out, and sit side by side at street level', () => {
+  const at = (latitude, longitude, extra = {}) => ({ latitude, longitude, size: 32, kind: 'stop', ...extra });
+  const hotel = at(41.88, -87.63);
+  const bar = at(41.88, -87.63);
+  const zoo = at(41.98, -87.83);
+  const shape = (pins, zoom) => layoutPins(pins, zoom).map((placed) => placed.type === 'group' ? placed.members.length : 'pin');
+
+  assert.deepEqual(shape([hotel, bar, zoo], 4), [3]);
+  assert.deepEqual(shape([hotel, bar, zoo], 11), [2, 'pin']);
+  const street = layoutPins([hotel, bar, zoo], 15);
+  assert.deepEqual(street.map(({ offset }) => offset), [[-19, 0], [19, 0], [0, 0]]);
+  // Until street level nothing is drawn away from where it really is.
+  for (let zoom = 2; zoom < 15; zoom += 1) {
+    for (const placed of layoutPins([hotel, bar, zoo], zoom)) if (placed.type === 'pin') assert.deepEqual(placed.offset, [0, 0]);
+  }
+  // The same building geocoded a few metres apart shares a row; every pin is reachable by zooming in.
+  assert.notDeepEqual(layoutPins([hotel, at(41.88005, -87.63005)], 15)[0].offset, [0, 0]);
+  assert.deepEqual(shape([hotel, at(41.8803, -87.63), at(41.8806, -87.63)], 17), ['pin', 'pin', 'pin']);
+  // A cafe 34 m from the hotel and bar would sit on top of their row, so it joins it.
+  assert.deepEqual(layoutPins([hotel, bar, at(41.8802, -87.6303)], 17).map(({ offset }) => offset), [[-38, 0], [0, 0], [38, 0]]);
+  // Trips and stops never share a count.
+  assert.deepEqual(shape([hotel, bar, at(41.88, -87.63, { kind: 'trip' })], 4), [2, 'pin']);
+
+  // A selected pin stays put and counts what it covers.
+  const [selected, ...others] = layoutPins([hotel, { ...bar, active: true }, zoo], 4);
+  assert.deepEqual([selected.index, selected.covers, others.length], [1, [0, 2], 0]);
 
   const sizes = [48, 32, 48, 32, 48, 48];
-  const offsets = spreadMarkers(sizes.map((size) => at(1, 1, size)));
-  offsets.forEach(([ax, ay], a) => offsets.forEach(([bx, by], b) => {
+  const row = layoutPins(sizes.map((size) => at(1, 1, { size })), 16);
+  row.forEach(({ offset: [ax, ay] }, a) => row.forEach(({ offset: [bx, by] }, b) => {
     if (a === b) return;
     const clear = (sizes[a] + sizes[b]) / 2;
     assert.ok(Math.abs(ax - bx) >= clear || Math.abs(ay - by) >= clear);
   }));
-  // Stops at the trip's own location line up beside its pin.
-  assert.deepEqual(spreadMarkers([at(1, 1)], at(1, 1, 80)), [[62, 0]]);
+  assert.ok(pinScale(3) < pinScale(8) && pinScale(12) === 1);
 });

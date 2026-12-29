@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ImagePlus, MapPin, Sparkles, Timer } from "lucide-react";
+import { ImagePlus, MapPin, Timer } from "lucide-react";
 
 import ImageCropModal from "@/components/image-crop-modal";
 import {
@@ -642,55 +642,17 @@ function TripsPageContent() {
     }
   }
 
-  const requiredDetails = [
-    { label: "Trip title", complete: Boolean(title.trim()) },
-    { label: "Location", complete: Boolean(tripLocation) },
-    { label: "Cover image", complete: Boolean(coverImage.trim()) },
-  ];
-  const completedRequiredDetails = requiredDetails.filter((detail) => detail.complete).length;
-  const requiredDetailsReady = completedRequiredDetails === requiredDetails.length;
-
   return (
     <main className="h-screen overflow-y-auto bg-[linear-gradient(180deg,#f7efe2_0%,#f4f4ef_55%,#eef3f6_100%)] px-4 py-6 md:px-8">
       <div className="mx-auto flex w-full max-w-7xl flex-col items-start gap-6 lg:flex-row">
         <section className="w-full rounded-3xl border border-border/80 bg-card/85 p-5 shadow-xl shadow-black/10 backdrop-blur-sm md:p-7 lg:w-2/3">
-          <div className="mb-6 flex items-center justify-between gap-4">
-            <div>
-              {isEditMode ? (
-                <>
-                  <p className="text-xs font-semibold uppercase tracking-widest text-primary">Trip Editor</p>
-                  <h1 className="mt-1 text-3xl font-semibold tracking-tight text-foreground">Edit your trip</h1>
-                  <p className="mt-1 text-sm text-muted-foreground">Update the essentials first, then refine any optional details or itinerary items.</p>
-                </>
-              ) : (
-                <>
-                  <p className="text-xs font-semibold uppercase tracking-widest text-primary">New trip</p>
-                  <h1 className="mt-1 text-3xl font-semibold tracking-tight text-foreground">Share an adventure</h1>
-                  <p className="mt-1 text-sm text-muted-foreground">Start with the three required details, then add as much itinerary detail as you want.</p>
-                </>
-              )}
-            </div>
-            <Link href={returnTo}>
-              <Button variant="outline" className="rounded-full">
-                Back to Map
-              </Button>
-            </Link>
-          </div>
+          <h1 className="mb-6 px-1 text-3xl font-semibold tracking-tight text-foreground">{isEditMode ? "Edit your trip" : "Share an adventure"}</h1>
 
           <div className="space-y-6">
-            {draftStatus && !isEditMode ? (
-              <div role="status" className="rounded-xl border border-primary/15 bg-primary/5 px-3 py-2 text-xs text-primary">
-                {draftStatus === "restored" ? "Your unfinished trip was restored." : draftStatus === "saving" ? "Saving draft…" : "Draft saved on this device."}
-              </div>
-            ) : null}
-
             <section className="px-1 pb-2">
               <div className="mb-4 flex items-start gap-3">
                 <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">1</span>
-                <div>
-                  <h2 className="text-base font-semibold text-foreground">Trip essentials</h2>
-                  <p className="text-xs text-muted-foreground">Title, primary location, and cover image are required.</p>
-                </div>
+                <h2 className="self-center text-base font-semibold text-foreground">Trip essentials</h2>
               </div>
               <div className="grid gap-4">
               <label htmlFor="trip-title" className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
@@ -744,7 +706,6 @@ function TripsPageContent() {
                       />
                     </label>
                     <div className="space-y-1 text-sm text-muted-foreground">
-                      <p>{isUploadingImage ? "Uploading cover image..." : coverImage ? "Cover selected. Preview updates live." : "A cover image is required."}</p>
                       {coverImageName ? <p className="text-xs text-muted-foreground">Selected: {coverImageName}</p> : null}
                       {coverImageError ? <p className="text-xs font-medium text-destructive">{coverImageError}</p> : null}
                     </div>
@@ -757,10 +718,7 @@ function TripsPageContent() {
             <section className="border-t border-border/70 px-1 pt-6">
               <div className="mb-4 flex items-start gap-3">
                 <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full border border-border bg-card text-xs font-semibold text-muted-foreground">2</span>
-                <div>
-                  <h2 className="text-base font-semibold text-foreground">Trip details <span className="font-normal text-muted-foreground">· Optional</span></h2>
-                  <p className="text-xs text-muted-foreground">Add context that helps people understand and plan this trip.</p>
-                </div>
+                <h2 className="self-center text-base font-semibold text-foreground">Trip details <span className="font-normal text-muted-foreground">· Optional</span></h2>
               </div>
               <div className="space-y-4">
                 <div className="space-y-2">
@@ -862,10 +820,7 @@ function TripsPageContent() {
             <section className="space-y-5 border-t border-border/70 px-1 pt-6">
               <div className="flex items-start gap-3">
               <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full border border-border bg-card text-xs font-semibold text-muted-foreground">3</span>
-              <div>
-                <h2 className="text-base font-semibold text-foreground">Build your itinerary</h2>
-                <p className="text-xs text-muted-foreground">Add stays and activities now, or come back to them later.</p>
-              </div>
+              <h2 className="self-center text-base font-semibold text-foreground">Stays and activities <span className="font-normal text-muted-foreground">· Optional</span></h2>
               </div>
 
             <StopEditorSection
@@ -904,12 +859,8 @@ function TripsPageContent() {
               <div className="flex items-start gap-3">
                 <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full border border-border bg-card text-xs font-semibold text-muted-foreground">4</span>
                 <div>
-                <h2 className="text-sm font-semibold text-foreground">Collaborators <span className="font-normal text-muted-foreground">· Optional</span></h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {isEditMode
-                    ? "Collaborators can edit this trip."
-                    : "Choose collaborators now. They will be added when you post this trip."}
-                </p>
+                <h2 className="text-base font-semibold text-foreground">Collaborators <span className="font-normal text-muted-foreground">· Optional</span></h2>
+                <p className="mt-1 text-xs text-muted-foreground">They can edit this trip.</p>
                 </div>
               </div>
 
@@ -935,9 +886,7 @@ function TripsPageContent() {
                       <span>{collaborator.name || `User #${collaborator.user_id}`}</span>
                     </div>
                   ))
-                ) : (
-                  <p className="text-xs text-muted-foreground">No collaborators yet.</p>
-                )}
+                ) : null}
               </div>
 
               <div className="space-y-2">
@@ -985,13 +934,9 @@ function TripsPageContent() {
           {error ? <p className="text-sm font-medium text-destructive">{error}</p> : null}
 
           <div className="sticky bottom-3 z-20 flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card/95 p-3 shadow-lg backdrop-blur-xl">
-            {!isLoadingEditTrip && (
-              <p className="text-xs text-muted-foreground">
-                {requiredDetailsReady
-                  ? isEditMode ? "Everything required is ready to save." : "Everything required is ready to post."
-                  : `${completedRequiredDetails} of ${requiredDetails.length} required details complete`}
-              </p>
-            )}
+            <p role="status" className="text-xs text-muted-foreground">
+              {isEditMode || !draftStatus ? null : draftStatus === "restored" ? "Draft restored" : draftStatus === "saving" ? "Saving draft…" : "Draft saved"}
+            </p>
             <div className="ml-auto flex items-center gap-2">
               <Link href={returnTo}>
                 <Button type="button" variant="ghost" className="rounded-full">Cancel</Button>
@@ -1008,8 +953,8 @@ function TripsPageContent() {
                 {isSavingTrip
                   ? "Saving..."
                   : isEditMode
-                    ? "Save Changes"
-                    : "Post Trip"}
+                    ? "Save changes"
+                    : "Post trip"}
               </Button>
             )}
             </div>
@@ -1017,14 +962,9 @@ function TripsPageContent() {
           </div>
         </section>
 
-        <aside className="w-full lg:w-1/3 lg:sticky lg:top-0 lg:self-start">
+        <aside aria-label="Preview" className="hidden lg:sticky lg:top-0 lg:block lg:w-1/3 lg:self-start">
           <div className="rounded-3xl border border-border/80 bg-card/90 p-4 shadow-xl shadow-black/10 backdrop-blur-sm">
             <div>
-            <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-primary">
-              <Sparkles className="h-3.5 w-3.5" />
-              Live Preview
-            </p>
-
             <div className="overflow-hidden rounded-2xl border border-border bg-secondary">
               <div
                 className="relative h-56 w-full bg-cover bg-center"
@@ -1059,17 +999,15 @@ function TripsPageContent() {
                   {description || "Your trip story preview appears here as you write."}
                 </p>
 
-                <div className="flex flex-wrap gap-2">
-                  {selectedTags.length > 0 ? (
-                    selectedTags.map((tag) => (
-                      <span key={tag} className="rounded-full bg-foreground px-2.5 py-1 text-[11px] font-medium text-white">
+                {selectedTags.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {selectedTags.map((tag) => (
+                      <span key={tag} className="rounded-full bg-card px-2.5 py-1 text-[11px] font-medium capitalize text-muted-foreground">
                         {tag}
                       </span>
-                    ))
-                  ) : (
-                    <span className="text-xs text-muted-foreground">No tags yet.</span>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
 
                 <div className="space-y-3 text-sm">
                   <StopPreviewList kind="lodging" stops={lodgings} />

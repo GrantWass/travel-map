@@ -131,80 +131,6 @@
 }
 .leaflet-bar a:hover { background: var(--secondary) !important; }
 
-/* Profile modal – corner expand animation */
-@keyframes modal-expand {
-  from {
-    transform: scale(0.05);
-    opacity: 0;
-    border-radius: 0.75rem;
-  }
-  to {
-    transform: scale(1);
-    opacity: 1;
-    border-radius: 0.75rem; /* matches rounded-2xl */
-  }
-}
-@keyframes backdrop-fade {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-.modal-expand {
-  animation: modal-expand 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  transform-origin: top right;
-}
-.modal-expand-left {
-  animation: modal-expand 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  transform-origin: top left;
-}
-.modal-expand-center {
-  animation: modal-expand 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  transform-origin: center;
-}
-@keyframes tab-enter {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-.tab-enter {
-  animation: tab-enter 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  transform-origin: top center;
-}
-.backdrop-fade {
-  animation: backdrop-fade 0.2s ease-out forwards;
-}
-
-/* Signup page – flip-up word animation */
-@keyframes flip-word-out {
-  from { transform: translateY(0); }
-  to   { transform: translateY(-115%); }
-}
-@keyframes flip-word-in {
-  from { transform: translateY(115%); }
-  to   { transform: translateY(0); }
-}
-.flip-word-out {
-  animation: flip-word-out 0.18s ease-in forwards;
-}
-.flip-word-in {
-  animation: flip-word-in 0.18s ease-out forwards;
-}
-
-/* Elevated surface shadows */
-.shadow-elevated-sm { box-shadow: var(--shadow-sm); }
-.shadow-elevated-md { box-shadow: var(--shadow-md); }
-.shadow-elevated-lg { box-shadow: var(--shadow-lg); }
-
-/* Tag color cycling */
-.tag-warm-1 { background: oklch(0.93 0.04 58 / 0.5); color: oklch(0.50 0.12 58); }
-.tag-warm-2 { background: oklch(0.92 0.05 25 / 0.5); color: oklch(0.50 0.13 25); }
-.tag-warm-3 { background: oklch(0.94 0.04 80 / 0.5); color: oklch(0.48 0.10 80); }
-.tag-warm-4 { background: oklch(0.93 0.03 155 / 0.4); color: oklch(0.45 0.10 155); }
-
 /* Shared plan – marker click highlight */
 @keyframes stop-highlight {
   0%   { box-shadow: 0 0 0 0 rgba(214, 158, 46, 0.5); }
@@ -215,8 +141,36 @@
   animation: stop-highlight 0.8s ease-out;
 }
 
+/* Map pins: sized by zoom (--pin-scale), and only the visible part takes clicks. */
+.leaflet-pane .leaflet-marker-icon.map-pin.leaflet-interactive {
+  pointer-events: none;
+}
+.map-pin > *,
+.map-pin::after {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.map-pin > * {
+  transform: scale(var(--pin-scale, 1));
+  animation: pin-in 0.2s ease-out;
+}
+@keyframes pin-in {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .map-pin > * {
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+@media (hover: hover) {
+  .map-pin:hover > * {
+    transform: scale(calc(var(--pin-scale, 1) * 1.1));
+  }
+}
+
 @media (any-pointer: coarse) {
-  .plan-stop-marker::after {
+  .plan-stop-marker::after,
+  .pin-group::after {
     content: "";
     position: absolute;
     inset: -6px;

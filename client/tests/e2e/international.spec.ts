@@ -35,7 +35,7 @@ test("international search, save, reload and map deep link preserve the address"
   const location = page.getByPlaceholder("Where did you go?");
   await location.fill("Tokyo");
   await page.getByRole("button", { name: "Tokyo, 日本", exact: true }).click();
-  await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(page).toHaveURL(/trip=501/);
   expect(saved).toMatchObject({ latitude: "35.68", longitude: "139.76", activities: [expect.objectContaining({ address })] });
   await expect(page.getByRole("heading", { name: "International journey" })).toBeVisible();
@@ -43,7 +43,7 @@ test("international search, save, reload and map deep link preserve the address"
   await expect(page.getByRole("heading", { name: "International journey" })).toBeVisible();
   await page.goto("/trips?edit=501");
   await expect(page.getByLabel("Trip title")).toHaveValue("International journey");
-  await expect(page.getByText(address, { exact: true }).first()).toBeVisible();
+  await expect(page.getByPlaceholder("Search an address")).toHaveValue(address);
 });
 
 test("first visit stays in the US; a date-line session loads both hemispheres", async ({ page }) => {
@@ -77,7 +77,8 @@ const thailandPlan = {
     itinerary: { start_date: "2027-03-02", end_date: "2027-03-13", items: [
       item(1, "2027-03-02", "Riverside Hotel", null, null, { schedule_type: "night", end_day_date: null, source_type: "custom", source_id: 3 }),
       item(2, "2027-03-02", "Wat Pho", "10:00:00", "11:30:00", { source_type: "custom", source_id: 2 }),
-      item(3, "2027-03-02", "Bangkok → Chiang Mai", "18:40:00", "07:15:00", { end_day_date: "2027-03-03", source_type: "journey", source_id: 9 }),
+      // Scheduled before the travel was renamed: the current name wins.
+      item(3, "2027-03-02", "กรุงเทพมหานคร → เชียงใหม่", "18:40:00", "07:15:00", { end_day_date: "2027-03-03", source_type: "journey", source_id: 9 }),
       item(4, "2027-03-05", "Cooking class", "11:00:00", "14:00:00"),
       item(5, "2027-03-12", "Farewell dinner", "19:00:00", "21:00:00"),
     ] },
@@ -130,6 +131,8 @@ test.describe("shared date-line plan", () => {
       // Details come from the stop the item points at, not just any stop with that title.
       await expect(first.getByText("Sanam Chai Road, Bangkok, Thailand")).toBeVisible();
       await expect(first.getByText("Bring a scarf")).toBeVisible();
+      await expect(first.getByText("Bangkok → Chiang Mai")).toBeVisible();
+      await expect(panel.getByText("กรุงเทพ")).toHaveCount(0);
       await expect(first.locator("li").last()).toContainText("Riverside Hotel");
       await expect(panel.getByRole("region", { name: "Wednesday, March 3" })).toContainText("Until 7:15 AM");
       await expect(panel.locator("[data-shared-day]")).toHaveCount(12);

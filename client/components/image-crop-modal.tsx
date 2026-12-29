@@ -2,8 +2,8 @@
 
 import { useCallback, useState } from "react";
 import Cropper, { type Area } from "react-easy-crop";
-import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import Modal from "@/components/ui/modal";
 
 function createImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -90,20 +90,28 @@ export default function ImageCropModal({ file, onCrop, onCancel }: ImageCropModa
   }, [imageUrl, onCancel]);
 
   return (
-    <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-black/60 backdrop-blur-sm backdrop-fade">
-      <div className="relative flex w-[min(480px,92vw)] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <h2 className="text-sm font-semibold text-foreground">Crop to square</h2>
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-all duration-200 hover:bg-secondary hover:shadow-xs hover:text-foreground"
-            aria-label="Cancel crop"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
+    <Modal
+      onClose={handleCancel}
+      title="Crop to square"
+      closeOnBackdrop={false}
+      bodyClassName=""
+      footer={
+        <>
+          <input
+            type="range"
+            min={1}
+            max={3}
+            step={0.1}
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+            aria-label="Zoom"
+            className="mr-2 h-1.5 min-w-32 flex-1 cursor-pointer appearance-none rounded-full bg-secondary accent-primary"
+          />
+          <Button type="button" variant="ghost" onClick={handleCancel}>Cancel</Button>
+          <Button type="button" onClick={() => void handleCrop()} disabled={isCropping}>{isCropping ? "Cropping…" : "Crop"}</Button>
+        </>
+      }
+    >
         <div className="relative h-[340px] w-full bg-zinc-900">
           <Cropper
             image={imageUrl}
@@ -116,34 +124,6 @@ export default function ImageCropModal({ file, onCrop, onCancel }: ImageCropModa
           />
         </div>
 
-        <div className="flex flex-col gap-3 border-t border-border px-4 py-3">
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">Zoom</span>
-            <input
-              type="range"
-              min={1}
-              max={3}
-              step={0.1}
-              value={zoom}
-              onChange={(e) => setZoom(Number(e.target.value))}
-              className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-secondary accent-primary"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" className="rounded-full" onClick={handleCancel}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              className="rounded-full bg-gradient-to-r from-primary to-primary/90 px-5 shadow-sm shadow-primary/20 hover:shadow-md hover:shadow-primary/25"
-              onClick={() => void handleCrop()}
-              disabled={isCropping}
-            >
-              {isCropping ? "Cropping..." : "Crop"}
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
