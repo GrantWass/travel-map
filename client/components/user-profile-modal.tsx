@@ -123,7 +123,7 @@ export default function UserProfileModal({
 
     const normalizedUniversity = displayState.university.trim();
     const hasSchool = normalizedUniversity !== "" && normalizedUniversity !== "—";
-    const profileImageUrl = (displayState.imageUrl || DEFAULT_FALLBACK_IMAGE).trim();
+    const profileImageUrl = (displayState.imageUrl || "").trim();
     const showProfileImage = Boolean(profileImageUrl) && !profileImageFailed;
     const displayInitials = useMemo(
         () => initialsFromName(displayState.name.trim() || profile.name || profile.initials),
@@ -339,14 +339,14 @@ export default function UserProfileModal({
                             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
                                 {displayState.name}
                             </h1>
-                            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                            {profile.email && <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                                 <Mail className="h-3.5 w-3.5 flex-shrink-0" />
                                 {profile.email}
-                            </p>
-                            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                            </p>}
+                            {hasSchool && <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                                 <GraduationCap className="h-3.5 w-3.5 flex-shrink-0" />
                                 {displayState.university}
-                            </p>
+                            </p>}
                         </div>
                     </div>
                     <p className="mt-4 max-w-2xl text-sm leading-relaxed text-foreground/75">

@@ -1260,7 +1260,8 @@ def get_user_profile(*, user_id: int, viewer_user_id: int | None) -> dict[str, A
         "user": {
             "user_id": int(user_row["user_id"]),
             "name": user_row.get("name"),
-            "email": user_row.get("email"),
+            # Private: profiles are public, so only the owner gets their own address.
+            "email": user_row.get("email") if viewer_user_id == int(user_row["user_id"]) else None,
             "bio": user_row.get("bio"),
             "verified": bool(user_row.get("verified")),
             "college": user_row.get("college"),

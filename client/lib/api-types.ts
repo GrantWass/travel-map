@@ -19,7 +19,8 @@ export type TripDuration = "multiday trip" | "day trip" | "overnight trip";
 export interface User {
   user_id: number;
   name: string | null;
-  email: string;
+  /** Only present on your own account. */
+  email?: string | null;
   bio: string | null;
   verified: boolean;
   college: string | null;

@@ -309,7 +309,7 @@ def _escape_like(q: str) -> str:
 
 
 def search_users(q: str, limit: int = 20) -> list[dict[str, Any]]:
-    """Search users by name (case-insensitive). Returns list of dicts with user_id, name, email, profile_image_url."""
+    """Search users by name (case-insensitive). Returns list of dicts with user_id, name, profile_image_url, bio (never email)."""
     if not q or not str(q).strip():
         return []
 
@@ -318,7 +318,7 @@ def search_users(q: str, limit: int = 20) -> list[dict[str, Any]]:
     with get_cursor() as cur:
         cur.execute(
             r"""
-            SELECT user_id, name, email, profile_image_url, bio
+            SELECT user_id, name, profile_image_url, bio
             FROM travelers
             WHERE name ILIKE %s ESCAPE '\'
             ORDER BY name ASC
@@ -334,7 +334,6 @@ def search_users(q: str, limit: int = 20) -> list[dict[str, Any]]:
             {
                 "user_id": int(r["user_id"]),
                 "name": r.get("name"),
-                "email": r.get("email"),
                 "profile_image_url": r.get("profile_image_url"),
                 "bio": r.get("bio"),
             }
