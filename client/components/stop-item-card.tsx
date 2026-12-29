@@ -27,38 +27,29 @@ export interface StopItem {
 
 export interface StopCardConfig {
     label: string;
-    icon: ReactNode;
     fallbackIcon: ReactNode;
     fallbackIconWrapClass: string;
     expandedBorderClass: string;
-    expandedShadowClass: string;
-    noImageBorderClass: string;
+    collapsedClass: string;
     addressPillClass: string;
-    collapsedPhotoBorderClass: string;
 }
 
 export const LODGING_CARD_CONFIG: StopCardConfig = {
     label: "Stay",
-    icon: null,
     fallbackIcon: <BedDouble className="h-5 w-5 text-emerald-600" />,
     fallbackIconWrapClass: "bg-gradient-to-br from-emerald-100 to-emerald-50",
-    expandedBorderClass: "border-emerald-400/50 bg-emerald-50/30 shadow-md shadow-emerald-400/5",
-    expandedShadowClass: "shadow-emerald-400/5",
-    noImageBorderClass: "border-border bg-emerald-50/30",
+    expandedBorderClass: "border-emerald-500/50 border-l-3 border-l-emerald-500 bg-emerald-50 shadow-md",
+    collapsedClass: "border-border border-l-3 border-l-emerald-500 bg-card",
     addressPillClass: "w-fit max-w-full bg-secondary text-muted-foreground",
-    collapsedPhotoBorderClass: "border-l-3 border-l-emerald-400",
 };
 
 export const ACTIVITY_CARD_CONFIG: StopCardConfig = {
     label: "Activity",
-    icon: null,
     fallbackIcon: <MapPin className="h-5 w-5 text-violet-600" />,
     fallbackIconWrapClass: "bg-gradient-to-br from-violet-100 to-violet-50",
-    expandedBorderClass: "border-violet-400/50 bg-violet-50/30 shadow-md shadow-violet-400/5",
-    expandedShadowClass: "shadow-violet-400/5",
-    noImageBorderClass: "border-border bg-violet-50/30",
+    expandedBorderClass: "border-violet-500/50 border-l-3 border-l-violet-500 bg-violet-50 shadow-md",
+    collapsedClass: "border-border border-l-3 border-l-violet-500 bg-card",
     addressPillClass: "w-fit max-w-full bg-secondary text-muted-foreground",
-    collapsedPhotoBorderClass: "border-l-3 border-l-violet-400",
 };
 
 /** Shared "Places" / "Activities" section: heading + cards or hidden if empty. */
@@ -130,7 +121,7 @@ export default function StopItemCard({
                 }}
                 className={cn(
                     "w-full min-w-0 [overflow-wrap:anywhere] cursor-pointer rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35",
-                    config.noImageBorderClass,
+                    config.collapsedClass,
                 )}
             >
                 <div className="flex items-center gap-3 p-3">
@@ -168,7 +159,7 @@ export default function StopItemCard({
                 "w-full min-w-0 [overflow-wrap:anywhere] cursor-pointer rounded-xl border text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35",
                 isExpanded
                     ? config.expandedBorderClass
-                    : cn("border-border hover:shadow-sm hover:-translate-y-px", config.noImageBorderClass, hasImage && config.collapsedPhotoBorderClass),
+                    : cn("hover:shadow-sm hover:-translate-y-px", config.collapsedClass),
             )}
         >
             {isExpanded ? (

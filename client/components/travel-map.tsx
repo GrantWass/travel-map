@@ -165,6 +165,14 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
 
     const [mobilePlansMap, setMobilePlansMap] = useState(false);
     const [plansMapFocusKey, setPlansMapFocusKey] = useState(0);
+    const [plansMapFocusPoints, setPlansMapFocusPoints] = useState<[number, number][] | null>(null);
+    const [openPlanItemKey, setOpenPlanItemKey] = useState<string | null>(null);
+    /** Opens a plan item (or none) and centers the map on its places, or on the whole plan when it has none. */
+    const openPlanItem = useCallback((key: string | null, points: [number, number][] = []) => {
+        setOpenPlanItemKey(key);
+        setPlansMapFocusPoints(points.length > 0 ? points : null);
+        if (points.length === 0) setPlansMapFocusKey((key) => key + 1);
+    }, []);
     const [sharedCollections, setSharedCollections] = useState<{
         userId: number | null;
         plans: SharedPlanCollection[];
@@ -222,6 +230,8 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     useEffect(() => {
         if (mapPanels.showPlansPanel) return;
         setMobilePlansMap(false);
+        setPlansMapFocusPoints(null);
+        setOpenPlanItemKey(null);
         sharedPlanRequest.current += 1;
         setSharedPlan(null);
     }, [mapPanels.showPlansPanel]);
@@ -234,7 +244,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             const plans = await getSavedPlans(collection.collection_id);
             if (sharedPlanRequest.current !== requestId) return;
             setSharedPlan({ userId, collection, plans });
-            setPlansMapFocusKey((key) => key + 1);
+            openPlanItem(null);
         } catch {
             if (sharedPlanRequest.current === requestId) setPlansError("Could not open this shared plan. Check that you still have access.");
         }
@@ -245,6 +255,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
         setSharedPlan(null);
         setPlansError(null);
         setSelectedCollection(ALL_PLANS_COLLECTION_SCOPE);
+        openPlanItem(null);
     }
 
     function updateSharedPlan(operation: () => ReturnType<typeof getSavedPlans>) {
@@ -289,7 +300,11 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     }, [trips]);
 
     const getSavedActivities = useTripMapStore((state) => state.getSavedActivities);
-    const savedActivities = activeSharedPlan
+    const savedActivityIds = useTripMapStore((state) => state.savedActivityIds);
+    const savedLodgingIds = useTripMapStore((state) => state.savedLodgingIds);
+    const savedItems = useTripMapStore((state) => state.savedItems);
+    // Memoized so moving the map doesn't rebuild every plan marker (and close its popup).
+    const savedActivities = useMemo(() => activeSharedPlan
         ? (activeSharedPlan.plans.shared_activity_stops ?? []).map((activity) => ({
             activity,
             tripId: activity.trip_id,
@@ -297,10 +312,13 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             tripThumbnail: activity.trip_thumbnail ?? "",
             collectionName: activeSharedPlan.collection.name,
         }))
-        : getSavedActivities();
+        : getSavedActivities(),
+    // The getter reads these from the store.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSharedPlan, getSavedActivities, trips, savedActivityIds, savedItems]);
 
     const getSavedLodgings = useTripMapStore((state) => state.getSavedLodgings);
-    const savedLodgings = activeSharedPlan
+    const savedLodgings = useMemo(() => activeSharedPlan
         ? (activeSharedPlan.plans.shared_lodging_stops ?? []).map((lodging) => ({
             lodging,
             tripId: lodging.trip_id,
@@ -308,7 +326,9 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             tripThumbnail: lodging.trip_thumbnail ?? "",
             collectionName: activeSharedPlan.collection.name,
         }))
-        : getSavedLodgings();
+        : getSavedLodgings(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSharedPlan, getSavedLodgings, trips, savedLodgingIds, savedItems]);
 
     const visibleCustomItems = useMemo(() => activeSharedPlan ? activeSharedPlan.plans.custom_items ?? [] : customItems, [activeSharedPlan, customItems]);
     const visibleJourneys = useMemo(() => activeSharedPlan ? activeSharedPlan.plans.journeys ?? [] : journeys, [activeSharedPlan, journeys]);
@@ -603,13 +623,11 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
         isLikeSubmitting,
         likeError,
         isTripLiked,
-        handleLoadComments,
         handleCreateComment,
         handleToggleTripLike,
     } = useTripEngagement({
         selectedTrip,
         userId,
-        tripLookup,
         upsertTrip,
         onRequireCommentAuth: () => openSignupPrompt("comment"),
         onRequireLikeAuth: () => openSignupPrompt("like"),
@@ -938,9 +956,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             isCommentSubmitting={isCommentSubmitting}
             commentError={commentError}
             onCommentSubmit={handleCreateComment}
-            onLoadComments={() => {
-                void handleLoadComments();
-            }}
             onRequireSignInToComment={() => {
                 openSignupPrompt("comment");
             }}
@@ -996,43 +1011,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                                 <span className="hidden md:inline">Plans</span>
                             </button>
                         </div>
-                    </div>
-                    <div className="hidden">
-                        <button
-                            type="button"
-                            onClick={openSearchPanel}
-                            className="app-control flex h-11 w-11 items-center justify-center rounded-full"
-                            aria-label="Open search"
-                        >
-                            <Search className="h-5 w-5 text-foreground" />
-                        </button>
-                        {hasActiveSearchFilters && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    clearFilters();
-                                    setOwnerFilter("all");
-                                    setSearchQuery("");
-                                }}
-                                className="app-control flex h-11 items-center justify-center rounded-full px-3 text-sm font-medium"
-                            >
-                                Clear
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={() => requireAuth("plans", togglePlansPanel)}
-                                className={cn(
-                                    "app-control flex h-11 w-11 items-center justify-center rounded-full",
-                                    mapPanels.showPlansPanel
-                                        ? "border-coral/40 bg-coral/10 text-coral hover:bg-coral/15"
-                                        : "border-border text-foreground hover:bg-secondary/60",
-                                )}
-                            aria-label="Open plans"
-                            title="Plans"
-                        >
-                            <Notebook className="h-5 w-5" />
-                        </button>
                     </div>
                 </>
             )}
@@ -1143,12 +1121,15 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                             collectionDetails={activeSharedPlan?.plans.collection_details ?? collectionDetails}
                             onShowMap={() => {
                                 setMobilePlansMap(true);
-                                setPlansMapFocusKey((key) => key + 1);
+                                if (!plansMapFocusPoints) openPlanItem(openPlanItemKey);
                             }}
                             onSelectCollection={(scope) => {
                                 setSelectedCollection(scope);
-                                setPlansMapFocusKey((key) => key + 1);
+                                openPlanItem(null);
                             }}
+                            openItemKey={openPlanItemKey}
+                            onOpenItem={openPlanItem}
+                            mapCoversList={isMobile && mobilePlansMap}
                             onClose={() => {
                                 closeSharedPlan();
                                 closePlansPanel();
@@ -1240,6 +1221,10 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         collectionLodgings={collectionLodgings}
                         collectionJourneys={collectionJourneys}
                         collectionFocusKey={plansMapFocusKey}
+                        collectionFocusPoints={plansMapFocusPoints}
+                        openCollectionItemKey={openPlanItemKey}
+                        onOpenCollectionItem={openPlanItem}
+                        showCollectionPopups={isMobile}
                         onSelectTripById={(tripId) => {
                             void openTripById(tripId);
                         }}
@@ -1269,7 +1254,7 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         </button>
                     )}
                     {/* Floating owner filter control (bottom-center) */}
-                    <div data-spotlight="owner-filter" className={`absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] flex -translate-x-1/2 transition-opacity duration-200 md:bottom-6 ${mapPanels.showSearchPanel ? "opacity-0 pointer-events-none" : "opacity-100"} ${mapPanels.showPlansPanel ? "max-md:pointer-events-none max-md:opacity-0" : ""}`}>
+                    <div data-spotlight="owner-filter" className={`absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 z-[1000] flex -translate-x-1/2 transition-opacity duration-200 md:bottom-6 ${mapPanels.showSearchPanel || mapPanels.showPlansPanel ? "opacity-0 pointer-events-none" : "opacity-100"}`}>
                         <div className="shadow-md backdrop-blur-sm rounded-full">
                             <OwnerFilterSlider value={ownerFilter} onChange={setOwnerFilter} />
                         </div>

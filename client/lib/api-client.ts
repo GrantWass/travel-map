@@ -724,8 +724,6 @@ export interface PlanJourney {
   return_date: string | null;
   outbound_legs: FlightLeg[];
   return_legs: FlightLeg[];
-  /** Who is on this journey. Empty means everyone in the plan. */
-  travelers: string[];
   price: string | null;
   price_minor: number | null;
   currency: string | null;

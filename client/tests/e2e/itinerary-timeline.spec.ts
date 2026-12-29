@@ -175,7 +175,7 @@ test("edited times save themselves and survive a refresh", async ({ page }, test
 test("opening an itinerary keeps the times saved for booked travel", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("desktop"), "One browser is sufficient");
   const saved = await openItinerary(page, "2027-03-02", "2027-03-05", {
-    journeys: [{ journey_id: 7, collection_name: "Thailand", mode: "bus", origin_label: "Bangkok", destination_label: "Chiang Mai", depart_date: "2027-03-03", depart_time: "13:00", outbound_legs: [], return_legs: [], travelers: [] }],
+    journeys: [{ journey_id: 7, collection_name: "Thailand", mode: "bus", origin_label: "Bangkok", destination_label: "Chiang Mai", depart_date: "2027-03-03", depart_time: "13:00", outbound_legs: [], return_legs: [] }],
     items: [{ plan_itinerary_item_id: 1, position: 0, day_date: "2027-03-03", end_day_date: "2027-03-03", title: "Bangkok → Chiang Mai", source_type: "journey", source_id: 7, schedule_type: "time", start_time: "13:00", end_time: "19:30" }],
   });
   await page.locator("[data-itinerary-day]").getByRole("button", { name: /Bangkok → Chiang Mai/ }).first().click();
@@ -183,4 +183,34 @@ test("opening an itinerary keeps the times saved for booked travel", async ({ pa
   await page.waitForTimeout(1500);
   await expect(page.getByText(/Placed Bangkok/)).toHaveCount(0);
   expect(saved.items).toEqual([]); // nothing was written just by looking
+});
+
+test("the editor switches to a read-only list and back without losing its place", async ({ page }, testInfo) => {
+  await openItinerary(page, "2027-03-02", "2027-04-02");
+  const panel = page.getByRole("dialog", { name: "Thailand itinerary" });
+  const hours = panel.getByRole("button", { name: "Hours", exact: true });
+  const list = panel.getByRole("button", { name: "List", exact: true });
+  await expect(hours).toHaveAttribute("aria-pressed", "true");
+  await list.click();
+  const first = panel.getByRole("region", { name: "Tuesday, March 2", exact: true });
+  await expect(first).toContainText("Lunch by the river");
+  await expect(first).toContainText("12:00 – 1:30 PM");
+  await expect(first).toContainText("Bangkok, Thailand"); // the stay's address, from the plan
+  await expect(panel.getByLabel("New itinerary item")).toHaveCount(0);
+  await expect(panel.getByLabel("Itinerary start date")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("list.png") });
+
+  // Slide to the end; the hours open there too.
+  await panel.getByRole("slider", { name: "Days in view" }).press("End");
+  await expect(panel.getByRole("region", { name: "Friday, April 2" })).toBeInViewport();
+  // Settled, the first day showing in the list is the one the hours open on.
+  await expect.poll(() => panel.getByTestId("shared-itinerary-days").evaluate((el) => Math.min(el.scrollWidth - el.clientWidth - el.scrollLeft, 1) + Math.min(el.scrollHeight - el.clientHeight - el.scrollTop, 1))).toBeLessThan(1);
+  const firstListed = Number(await panel.getByRole("slider", { name: "Days in view" }).getAttribute("aria-valuenow"));
+  expect(firstListed).toBeGreaterThan(20);
+  await hours.click();
+  await expect(panel.locator("[data-itinerary-day]").nth(firstListed - 1)).toBeInViewport();
+  await panel.getByRole("slider", { name: "Days in view" }).press("Home");
+  await expect(panel.locator('[data-itinerary-day="2027-03-02"]')).toBeInViewport();
+  await panel.locator('[data-itinerary-day="2027-03-02"]').getByRole("button", { name: /Lunch by the river/ }).first().click();
+  await expect(panel.getByLabel("Activity start time")).toHaveValue("12:00");
 });

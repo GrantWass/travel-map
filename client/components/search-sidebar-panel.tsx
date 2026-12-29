@@ -125,7 +125,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                     className="h-full flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
                     aria-label="Search trips"
                 />
-                {searchResults.length > 0 && (
+                {!noFiltersOrQuery && searchResults.length > 0 && (
                     <span className="flex-shrink-0 rounded-full bg-coral/10 px-2 py-0.5 text-xs font-medium text-coral">
                         {searchResults.length}
                     </span>
@@ -138,7 +138,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                     <X className="h-4 w-4" />
                 </button>
             </div>
-            <ScrollArea className="flex-1 min-h-0">
+            <ScrollArea className="flex-1 min-h-0 bg-secondary">
                 <div className="flex flex-col px-4 pb-4 pt-2">
                     {noFiltersOrQuery && (recentSearches.length > 0 || availableTags.length > 0) && (
                         <section aria-labelledby="discover-heading" className="border-b border-border/40 pb-4 pt-2">
@@ -162,7 +162,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                         <button
                             type="button"
                             onClick={() => setFiltersOpen((o) => !o)}
-                            className="group -mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-md px-2 py-3 transition-colors hover:bg-secondary/50 mb-2"
+                            className="group -mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-md px-2 py-3 transition-colors hover:bg-card mb-2"
                         >
                             <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-muted-foreground">
                                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -208,7 +208,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                                     className={`inline-flex min-w-0 max-w-full items-center rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize transition-all duration-200 ${
                                                         active
                                                             ? "border-primary/40 bg-primary/10 text-primary shadow-xs"
-                                                            : "border-border bg-secondary/40 text-foreground hover:bg-secondary hover:shadow-xs"
+                                                            : "border-border bg-card text-foreground hover:bg-secondary hover:shadow-xs"
                                                     }`}
                                                 >
                                                     <span className="truncate">{tag}</span>
@@ -234,7 +234,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                                     className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all duration-200 ${
                                                         active
                                                             ? "border-coral/40 bg-coral/10 text-coral shadow-xs"
-                                                            : "border-border bg-secondary/40 text-foreground hover:bg-secondary hover:shadow-xs"
+                                                            : "border-border bg-card text-foreground hover:bg-secondary hover:shadow-xs"
                                                     }`}
                                                 >
                                                     {label}
@@ -331,11 +331,10 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                         )}
                     </div>
 
-                    {/* Divider */}
                     <div className="border-t border-border mb-4" />
 
-                    {/* Sort + results */}
-                    <div className="flex items-center justify-between mb-3">
+                    {/* Nothing to sort until there is a search */}
+                    {!noFiltersOrQuery && <div className="flex items-center justify-between mb-3">
                         <span className="text-xs font-medium uppercase tracking-widest text-muted-foreground">Results</span>
                         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                             <ArrowUpDown className="h-3 w-3" />
@@ -350,7 +349,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                 <option value="liked">Most liked</option>
                             </select>
                         </label>
-                    </div>
+                    </div>}
                     <div className="flex flex-col gap-3">
                         {noFiltersOrQuery ? (
                             <div className="flex flex-col items-center gap-2 py-6 text-center">
@@ -373,7 +372,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                         <button
                                             type="button"
                                             onClick={() => onSelectTrip(trip.trip_id)}
-                                            className="flex w-full items-center gap-3 rounded-lg bg-secondary/40 p-3 text-left transition-all duration-200 hover:bg-secondary/70 hover:shadow-sm active:bg-secondary"
+                                            className="flex w-full items-center gap-3 rounded-lg border border-border bg-card p-3 text-left transition-all duration-200 hover:border-primary/40 hover:shadow-sm"
                                         >
                                             <div className="relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-md">
                                                 <Image src={trip.thumbnail_url || DEFAULT_FALLBACK_IMAGE} alt={trip.title} fill sizes="48px" priority className="object-cover" />
@@ -422,7 +421,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                                         key={`activity-${activity.activity_id}`}
                                                         type="button"
                                                         onClick={() => onSelectTrip(trip.trip_id)}
-                                                        className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-all duration-200 hover:bg-secondary/50 hover:shadow-xs"
+                                                        className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-all duration-200 hover:bg-card hover:shadow-xs"
                                                     >
                                                         <div className="relative h-9 w-9 flex-shrink-0 overflow-hidden rounded-md">
                                                             <Image src={activity.thumbnail_url || DEFAULT_FALLBACK_IMAGE} alt={activity.title || "Activity"} fill sizes="36px" loading="lazy" className="object-cover" />
@@ -441,7 +440,7 @@ export default function SearchSidebarPanel({ query, trips, onQueryChange, onClos
                                                         key={`lodging-${lodging.lodge_id}`}
                                                         type="button"
                                                         onClick={() => onSelectTrip(trip.trip_id)}
-                                                        className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-all duration-200 hover:bg-secondary/50 hover:shadow-xs"
+                                                        className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-all duration-200 hover:bg-card hover:shadow-xs"
                                                     >
                                                         <div className="relative h-9 w-9 flex-shrink-0 overflow-hidden rounded-md">
                                                             <Image src={lodging.thumbnail_url || DEFAULT_FALLBACK_IMAGE} alt={lodging.title || "Stay"} fill sizes="36px" loading="lazy" className="object-cover" />

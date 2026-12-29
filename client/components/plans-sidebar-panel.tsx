@@ -43,6 +43,10 @@ import type { SavedActivityEntry, SavedLodgingEntry } from "@/lib/client-types";
 import { useAuthStore } from "@/stores/auth-store";
 import { ALL_PLANS_COLLECTION_SCOPE } from "@/stores/trip-map-store";
 
+function mapPoint(latitude: unknown, longitude: unknown): [number, number][] {
+  return typeof latitude === "number" && typeof longitude === "number" ? [[latitude, longitude]] : [];
+}
+
 function normalizeLink(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
@@ -101,6 +105,12 @@ interface PlansSidebarPanelProps {
   onUpdateCollectionDates: (name: string, startDate: string | null, endDate: string | null) => void;
   onShowMap: () => void;
   onSelectCollection: (name: string | null) => void;
+  /** The expanded item, shared with the map so a pin can open its card. */
+  openItemKey: string | null;
+  /** Expand an item (or none) and center the map on its places; no places means the whole plan. */
+  onOpenItem: (key: string | null, points: [number, number][]) => void;
+  /** On phones the map covers this list. */
+  mapCoversList: boolean;
 }
 
 type StopType = "activity" | "lodging";
@@ -545,8 +555,8 @@ function StopForm({ defaultType, initial, targetCollectionLabel, onSubmit, onCan
 
   return (
     <div className="flex flex-col gap-2">
-      {/* Type toggle */}
-      <div className="grid grid-cols-2 gap-1 rounded-lg bg-secondary/60 p-1">
+      {/* When adding, the button that opened this form already chose the type. */}
+      {initial && <div className="grid grid-cols-2 gap-1 rounded-lg bg-secondary p-1">
         {(["activity", "lodging"] as StopType[]).map((type) => (
           <button
             key={type}
@@ -560,7 +570,7 @@ function StopForm({ defaultType, initial, targetCollectionLabel, onSubmit, onCan
             {type === "activity" ? "Activity" : "Stay"}
           </button>
         ))}
-      </div>
+      </div>}
       <input
         autoFocus
         value={title}
@@ -591,7 +601,7 @@ function StopForm({ defaultType, initial, targetCollectionLabel, onSubmit, onCan
           value={cost}
           onChange={(e) => setCost(e.target.value)}
           placeholder="Cost / person"
-          className={`${INPUT_CLASS} w-28 flex-shrink-0`}
+          className={`${INPUT_CLASS} w-32 flex-shrink-0`}
         />
       </div>
       <div className="flex items-center gap-2">
@@ -632,7 +642,7 @@ function StopForm({ defaultType, initial, targetCollectionLabel, onSubmit, onCan
         {targetCollectionLabel ? (
           <p className="text-xs text-muted-foreground">Saving to “{targetCollectionLabel}”</p>
         ) : (
-          <p className="text-xs text-muted-foreground">Not in any collection</p>
+          <p className="text-xs text-muted-foreground">Not in a plan yet</p>
         )}
         <div className="flex gap-2">
           <button
@@ -693,6 +703,7 @@ function CustomStopCard({ item, collections, isExpanded, onToggleExpanded, onSav
   return (
     <>
     <StopItemCard
+      id={`plan-item-custom-${item.custom_item_id}`}
       item={{
         title: item.title,
         description: item.description || item.notes,
@@ -808,6 +819,9 @@ export default function PlansSidebarPanel({
   onUpdateCollectionDates,
   onShowMap,
   onSelectCollection,
+  openItemKey,
+  onOpenItem,
+  mapCoversList,
 }: PlansSidebarPanelProps) {
   const [newCollectionName, setNewCollectionName] = useState("");
   const [showNewCollectionInput, setShowNewCollectionInput] = useState(false);
@@ -820,7 +834,6 @@ export default function PlansSidebarPanel({
   const [dateEditorFor, setDateEditorFor] = useState<string | null>(null);
   const [draftStartDate, setDraftStartDate] = useState("");
   const [draftEndDate, setDraftEndDate] = useState("");
-  const [expandedPlanItemKey, setExpandedPlanItemKey] = useState<string | null>(null);
   const [collapsedCollectionKeys, setCollapsedCollectionKeys] = useState<Set<string>>(() => new Set());
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDeleteCollectionName, setConfirmDeleteCollectionName] = useState<string | null>(null);
@@ -890,8 +903,6 @@ export default function PlansSidebarPanel({
   }
 
   const hasUnsorted = itemsIn(null).count > 0;
-  // Names used on any journey, offered as one-tap "Who's going" suggestions.
-  const knownTravelers = [...new Set(journeys.flatMap((journey) => journey.travelers ?? []))].sort();
 
   /** Mapped places in a plan, offered as one-tap From/To choices when adding travel. */
   function planPlacesFor(collection: string | null): PlanPlace[] {
@@ -929,8 +940,10 @@ export default function PlansSidebarPanel({
     }
   }
 
-  function toggleExpanded(itemKey: string) {
-    setExpandedPlanItemKey((current) => (current === itemKey ? null : itemKey));
+  /** Opening an item centers the map on it; closing it goes back to the whole plan. */
+  function toggleExpanded(itemKey: string, points: [number, number][]) {
+    const closing = openItemKey === itemKey;
+    onOpenItem(closing ? null : itemKey, closing ? [] : points);
   }
 
   function savedRow(entry: SavedActivityEntry | SavedLodgingEntry) {
@@ -941,10 +954,11 @@ export default function PlansSidebarPanel({
     return (
       <StopItemCard
         key={itemKey}
+        id={`plan-item-${itemKey}`}
         item={item}
         thumbnailUrl={item.thumbnail_url || entry.tripThumbnail}
-        isExpanded={expandedPlanItemKey === itemKey}
-        onSelect={() => toggleExpanded(itemKey)}
+        isExpanded={openItemKey === itemKey}
+        onSelect={() => toggleExpanded(itemKey, mapPoint(item.latitude, item.longitude))}
         config={isActivity ? ACTIVITY_CARD_CONFIG : LODGING_CARD_CONFIG}
         actions={
           <SavedStopActions
@@ -967,8 +981,8 @@ export default function PlansSidebarPanel({
         key={itemKey}
         item={item}
         collections={allCollectionNames}
-        isExpanded={expandedPlanItemKey === itemKey}
-        onToggleExpanded={() => toggleExpanded(itemKey)}
+        isExpanded={openItemKey === itemKey}
+        onToggleExpanded={() => toggleExpanded(itemKey, mapPoint(item.latitude, item.longitude))}
         onSave={(patch) => onUpdateCustomItem(item.custom_item_id, patch)}
         onDelete={() => onDeleteCustomItem(item.custom_item_id)}
         onMove={sharedPlan ? undefined : (col) => onMoveCustomItem(item.custom_item_id, col)}
@@ -983,9 +997,11 @@ export default function PlansSidebarPanel({
         key={itemKey}
         journey={journey}
         planPlaces={planPlaces}
-        knownTravelers={knownTravelers}
-        isExpanded={expandedPlanItemKey === itemKey}
-        onToggleExpanded={() => toggleExpanded(itemKey)}
+        isExpanded={openItemKey === itemKey}
+        onToggleExpanded={() => toggleExpanded(itemKey, [
+          ...mapPoint(journey.origin_latitude, journey.origin_longitude),
+          ...mapPoint(journey.destination_latitude, journey.destination_longitude),
+        ])}
         onSave={(patch) => onUpdateJourney(journey.journey_id, patch)}
         onDelete={() => onDeleteJourney(journey.journey_id)}
         moveMenu={!sharedPlan && <MoveMenu collections={allCollectionNames} currentCollection={journey.collection_name} onMove={(col) => onUpdateJourney(journey.journey_id, { collection_name: col })} />}
@@ -993,19 +1009,39 @@ export default function PlansSidebarPanel({
     );
   }
 
+  // A pin on the map can open a card that is scrolled away or inside a collapsed plan.
+  const openItemCollection = [
+    ...customItems.map((item) => ({ key: `custom-${item.custom_item_id}`, collection: item.collection_name })),
+    ...savedActivities.map((entry) => ({ key: `activity-${entry.activity.activity_id}`, collection: entry.collectionName })),
+    ...savedLodgings.map((entry) => ({ key: `stay-${entry.lodging.lodge_id}`, collection: entry.collectionName })),
+    ...journeys.map((journey) => ({ key: `journey-${journey.journey_id}`, collection: journey.collection_name })),
+  ].filter(({ key }) => key === openItemKey).map(({ collection }) => collection ?? "")[0];
+  useEffect(() => {
+    if (!openItemKey || openItemCollection === undefined || mapCoversList) return;
+    setCollapsedCollectionKeys((current) => {
+      if (!current.has(openItemCollection)) return current;
+      const next = new Set(current);
+      next.delete(openItemCollection);
+      return next;
+    });
+    // Let the card expand first, so all of it is brought into view.
+    const timer = window.setTimeout(() => document.getElementById(`plan-item-${openItemKey}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
+    return () => window.clearTimeout(timer);
+  }, [openItemKey, openItemCollection, mapCoversList]);
+
   /** Travel (in date order), stays and activities for one plan. Empty sections are hidden. */
   function renderSections(name: string | null) {
     const items = itemsIn(name);
     const places = planPlacesFor(name);
     return (
       <>
-        <StopSection title={<><Plane className="h-3.5 w-3.5 text-sky-500" /> <span className="text-sky-600">Travel</span></>}>
+        <StopSection title={<><Plane className="h-3.5 w-3.5 text-sky-500" /> <span className="text-sky-700">Travel</span></>}>
           {items.journeys.map((journey) => journeyRow(journey, places))}
         </StopSection>
-        <StopSection title={<><BedDouble className="h-3.5 w-3.5 text-emerald-500" /> <span className="text-emerald-600">Stays</span></>}>
+        <StopSection title={<><BedDouble className="h-3.5 w-3.5 text-emerald-500" /> <span className="text-emerald-700">Stays</span></>}>
           {[...items.lodgings.map(savedRow), ...items.customLodgings.map(customRow)]}
         </StopSection>
-        <StopSection title={<><MapPin className="h-3.5 w-3.5 text-violet-500" /> <span className="text-violet-600">Activities</span></>}>
+        <StopSection title={<><MapPin className="h-3.5 w-3.5 text-violet-500" /> <span className="text-violet-700">Activities</span></>}>
           {[...items.activities.map(savedRow), ...items.customActivities.map(customRow)]}
         </StopSection>
       </>
@@ -1020,7 +1056,7 @@ export default function PlansSidebarPanel({
       { kind: "travel", label: "Travel", icon: Plane },
     ];
     return (
-      <div className="grid grid-cols-3 gap-1.5 border-b border-border/40 px-4 py-3">
+      <div className="grid grid-cols-3 gap-1.5 border-b border-border px-4 py-3">
         {kinds.map(({ kind, label, icon: Icon }) => {
           const active = adding?.target === target && adding.kind === kind;
           return (
@@ -1055,7 +1091,6 @@ export default function PlansSidebarPanel({
       form = (
         <JourneyForm
           planPlaces={planPlacesFor(target)}
-          knownTravelers={knownTravelers}
           targetCollectionLabel={target}
           onSubmit={(payload) => { onAddJourney({ ...payload, collection_name: target }); done(`Added ${journeyModeMeta(payload.mode ?? "flight").label.toLowerCase()} to ${where}.`); }}
           onCancel={() => setAdding(null)}
@@ -1072,7 +1107,7 @@ export default function PlansSidebarPanel({
         />
       );
     }
-    return <div className="border-b border-border/40 bg-secondary/20 px-4 py-3">{form}</div>;
+    return <div className="border-b border-border bg-card px-4 py-3">{form}</div>;
   }
 
   function renderBanners() {
@@ -1098,10 +1133,10 @@ export default function PlansSidebarPanel({
     const items = itemsIn(name);
     const dateRange = formatPlanDateRange(detail?.start_date, detail?.end_date);
     const itinerarySources: PlanItinerarySource[] = [
-      ...items.activities.map((entry) => ({ sourceType: "activity" as const, sourceId: entry.activity.activity_id, title: entry.activity.title || "Untitled activity", detail: entry.activity.address, scheduleType: "time" as const })),
-      ...items.lodgings.map((entry) => ({ sourceType: "lodging" as const, sourceId: entry.lodging.lodge_id, title: entry.lodging.title || "Untitled stay", detail: entry.lodging.address, scheduleType: "night" as const })),
-      ...items.custom.map((item) => ({ sourceType: "custom" as const, sourceId: item.custom_item_id, title: item.title || "Untitled item", detail: item.address, scheduleType: item.item_type === "lodging" ? "night" as const : "time" as const })),
-      ...items.journeys.map((journey) => ({ sourceType: "journey" as const, sourceId: journey.journey_id, title: journeyTitle(journey), detail: journeySummary(journey), scheduleType: "time" as const, defaultTime: normalizeClockTime(journey.depart_time), defaultDurationMinutes: journeyDurationMinutes(journey), journeyMode: journey.mode, defaultDate: journey.depart_date ?? undefined, returnDate: journey.return_date ?? undefined, travelers: journey.travelers ?? [] })),
+      ...items.activities.map((entry) => ({ sourceType: "activity" as const, sourceId: entry.activity.activity_id, title: entry.activity.title || "Untitled activity", detail: entry.activity.address, details: { stop: entry.activity }, scheduleType: "time" as const })),
+      ...items.lodgings.map((entry) => ({ sourceType: "lodging" as const, sourceId: entry.lodging.lodge_id, title: entry.lodging.title || "Untitled stay", detail: entry.lodging.address, details: { stop: entry.lodging }, scheduleType: "night" as const })),
+      ...items.custom.map((item) => ({ sourceType: "custom" as const, sourceId: item.custom_item_id, title: item.title || "Untitled item", detail: item.address, details: { stop: { title: item.title, address: item.address, link_url: item.link_url, description: item.description || item.notes } }, scheduleType: item.item_type === "lodging" ? "night" as const : "time" as const })),
+      ...items.journeys.map((journey) => ({ sourceType: "journey" as const, sourceId: journey.journey_id, title: journeyTitle(journey), detail: journeySummary(journey), details: { journey }, scheduleType: "time" as const, defaultTime: normalizeClockTime(journey.depart_time), defaultDurationMinutes: journeyDurationMinutes(journey), journeyMode: journey.mode, defaultDate: journey.depart_date ?? undefined, returnDate: journey.return_date ?? undefined })),
     ];
 
     return (
@@ -1137,15 +1172,6 @@ export default function PlansSidebarPanel({
           </div>
           <div className="flex flex-shrink-0 items-center gap-1">
             <PlanItinerary key={name} collectionName={name} sharedCollectionId={sharedPlan?.collection_id} sources={itinerarySources} defaultStartDate={detail?.start_date} defaultEndDate={detail?.end_date} />
-            <button
-              type="button"
-              onClick={() => onSelectCollection(name)}
-              className="hidden h-8 w-8 items-center justify-center rounded-full bg-secondary/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground md:flex"
-              aria-label="Center plan on map"
-              title="Center plan on map"
-            >
-              <MapPin className="h-4 w-4" />
-            </button>
             {sharedPlan ? (
               <button
                 type="button"
@@ -1189,7 +1215,7 @@ export default function PlansSidebarPanel({
         {renderAddBar(name)}
         {renderBanners()}
 
-        <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
+        <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden bg-secondary" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
           {renderAddForm(name)}
           <div className="flex w-full min-w-0 max-w-full flex-col gap-5 p-4">
             {items.count === 0 && !adding ? (
@@ -1224,8 +1250,8 @@ export default function PlansSidebarPanel({
       });
 
     return (
-      <section key={collectionKey} aria-label={label} className={`min-w-0 max-w-full rounded-xl border ${expanded ? "border-primary/20" : "border-border/60"}`}>
-        <div className={`flex items-center gap-1.5 rounded-xl px-2 py-1.5 ${expanded ? "rounded-b-none border-b border-primary/15 bg-primary/5" : "bg-secondary/30"}`}>
+      <section key={collectionKey} aria-label={label} className={`min-w-0 max-w-full rounded-xl border bg-card shadow-sm ${expanded ? "border-primary/30" : "border-border"}`}>
+        <div className={`flex items-center gap-1.5 rounded-xl px-2 py-1.5 ${expanded ? "rounded-b-none border-b border-primary/25 bg-primary/10" : ""}`}>
           <button type="button" onClick={toggleCollapsed} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-secondary disabled:opacity-40" aria-label={`${expanded ? "Collapse" : "Expand"} ${label}`} aria-expanded={expanded} disabled={count === 0}>
             {!expanded ? <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" /> : <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />}
           </button>
@@ -1347,7 +1373,7 @@ export default function PlansSidebarPanel({
 
           {renderBanners()}
 
-          <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
+          <ScrollArea className="min-h-0 min-w-0 flex-1 overflow-hidden bg-secondary" viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:max-w-full">
             <div className="flex flex-col gap-5 p-5">
               {sharedCollections.length > 0 && (
                 <section className="space-y-2" aria-label="Shared with you">

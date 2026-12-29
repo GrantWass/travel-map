@@ -33,9 +33,8 @@ class JourneyValidationTests(unittest.TestCase):
         self.assertNotIn("owner_user_id", values)
         self.assertNotIn("journey_id", values)
 
-    def test_travelers_are_trimmed_and_deduplicated(self):
-        values = validate_journey_fields({"travelers": [" Sam ", "sam", "Alex", ""]}, partial=True)
-        self.assertEqual(values["travelers"].adapted, ["Sam", "Alex"])
+    def test_retired_travelers_field_from_older_clients_is_ignored(self):
+        self.assertEqual(validate_journey_fields({"travelers": ["Sam"], "notes": "x"}, partial=True), {"notes": "x"})
 
 
 if __name__ == "__main__":

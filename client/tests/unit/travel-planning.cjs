@@ -19,6 +19,7 @@ require.extensions['.ts'] = (mod, filename) => mod._compile(ts.transpileModule(f
 }).outputText, filename);
 
 const { linkSiteName, parseBookingLink, describeParsedLink } = require('../../lib/booking-link.ts');
+const { spreadMarkers } = require('../../lib/marker-layout.ts');
 const { placeDatedTravel, layoutLanes, findConflicts, quietOvernightHours, hourScale, withStart, withEnd, withValidEnd } = require('../../lib/itinerary-layout.ts');
 
 test('links are labelled by site', () => {
@@ -81,25 +82,12 @@ test('overlapping blocks share the column side by side', () => {
   assert.deepEqual(lanes.get('d'), { lane: 0, lanes: 1 });
 });
 
-test('travellers from different cities do not conflict; shared people do', () => {
-  const people = { samFlight: ['Sam'], alexFlight: ['Alex'], dinner: [] };
-  const items = [
-    draft('samFlight', '2026-09-12', '09:00', '13:00'),
-    draft('alexFlight', '2026-09-12', '10:00', '14:00'),
-  ];
-  assert.equal(findConflicts(items, (d) => people[d.key]).length, 0);
-
-  const withDinner = [...items, draft('dinner', '2026-09-12', '12:30', '14:00')];
-  const conflicts = findConflicts(withDinner, (d) => people[d.key]);
-  assert.equal(conflicts.length, 2);
-  assert.deepEqual(conflicts.map((c) => c.people), [['Sam'], ['Alex']]);
-});
-
-test('overlapping travel with nobody named is not a conflict; the same named person is', () => {
+test('overlapping plans conflict, but two pieces of travel at once do not', () => {
   const travel = (key, id, start, end) => draft(key, '2026-12-16', start, end, { sourceType: 'journey', sourceId: id });
   const items = [travel('AUS-BKK', 1, '08:00', '23:00'), travel('DAD-BKK', 2, '18:00', '21:00')];
-  assert.equal(findConflicts(items, () => []).length, 0);
-  assert.equal(findConflicts(items, () => ['Sam']).length, 1);
+  assert.deepEqual(findConflicts(items), []);
+  const conflicts = findConflicts([...items, draft('dinner', '2026-12-16', '22:00', '23:00')]);
+  assert.deepEqual(conflicts, [{ a: 'AUS-BKK', b: 'dinner', day: '2026-12-16' }]);
 });
 
 test('overnight hours fold only where nothing starts or stops', () => {
@@ -132,4 +120,23 @@ test('edited times always end after they start', () => {
   const longFerry = { ...bus, endDayDate: '2027-05-16' };
   assert.equal(withEnd(longFerry, { endTime: '09:00' }).endDayDate, '2027-05-16');
   assert.equal(withValidEnd({ ...bus, startTime: '23:30', endTime: '00:30' }).endDayDate, '2027-05-15');
+});
+
+test('markers at one address sit side by side without touching; others stay put', () => {
+  const at = (latitude, longitude, size = 32) => ({ latitude, longitude, size });
+  assert.deepEqual(spreadMarkers([at(41.88, -87.63), at(41.89, -87.62)]), [[0, 0], [0, 0]]);
+  assert.deepEqual(spreadMarkers([at(41.88, -87.63), at(41.89, -87.62), at(41.88, -87.63)]), [[-19, 0], [0, 0], [19, 0]]);
+  // The same building geocoded a few metres apart, and across the date line.
+  assert.notDeepEqual(spreadMarkers([at(41.88, -87.63), at(41.88005, -87.63005)])[0], [0, 0]);
+  assert.notDeepEqual(spreadMarkers([at(-17, 180), at(-17, -180)])[0], [0, 0]);
+
+  const sizes = [48, 32, 48, 32, 48, 48];
+  const offsets = spreadMarkers(sizes.map((size) => at(1, 1, size)));
+  offsets.forEach(([ax, ay], a) => offsets.forEach(([bx, by], b) => {
+    if (a === b) return;
+    const clear = (sizes[a] + sizes[b]) / 2;
+    assert.ok(Math.abs(ax - bx) >= clear || Math.abs(ay - by) >= clear);
+  }));
+  // Stops at the trip's own location line up beside its pin.
+  assert.deepEqual(spreadMarkers([at(1, 1)], at(1, 1, 80)), [[62, 0]]);
 });

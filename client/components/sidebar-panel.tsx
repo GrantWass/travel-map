@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { X, Calendar, FolderOpen, Notebook, ChevronLeft, ChevronRight, User, BedDouble, Timer, Pencil, MessageCircle, SendHorizontal, Heart, Share2, MapPin } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -53,7 +53,6 @@ interface SidebarPanelProps {
     isCommentSubmitting: boolean;
     commentError: string | null;
     onCommentSubmit: (body: string) => Promise<void>;
-    onLoadComments: () => void;
     onRequireSignInToComment: () => void;
     mobileSheetMode?: boolean;
 }
@@ -83,7 +82,6 @@ export default function SidebarPanel({
     isCommentSubmitting,
     commentError,
     onCommentSubmit,
-    onLoadComments,
     onRequireSignInToComment,
     mobileSheetMode,
 }: SidebarPanelProps) {
@@ -188,7 +186,7 @@ export default function SidebarPanel({
     }
 
     return (
-        <div className={cn("relative flex flex-col bg-card", !mobileSheetMode && "h-full w-full border-r border-border/50")}>
+        <div className={cn("relative flex flex-col bg-secondary", !mobileSheetMode && "h-full w-full border-r border-border/50")}>
             {/* Header image */}
             <div className="relative h-56 flex-shrink-0">
                 <SafeImage src={review.thumbnail_url || DEFAULT_FALLBACK_IMAGE} alt={review.title} fill sizes="(max-width: 640px) 100vw, 483px" priority className="object-cover" />
@@ -282,7 +280,7 @@ export default function SidebarPanel({
                                         key={collaborator.user_id}
                                         type="button"
                                         onClick={() => onOpenAuthorProfile(collaborator.user_id)}
-                                        className="inline-flex items-center gap-2 rounded-full border border-border bg-secondary/30 px-2.5 py-1 text-xs text-foreground/85 transition-all duration-200 hover:bg-secondary hover:shadow-sm"
+                                        className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-foreground/85 transition-all duration-200 hover:bg-secondary hover:shadow-sm"
                                     >
                                         <UserAvatar
                                             name={collaborator.name}
@@ -323,7 +321,7 @@ export default function SidebarPanel({
                         title={
                             <>
                                 <BedDouble className="h-3.5 w-3.5 text-emerald-500" />
-                                <span className="text-emerald-600">Places Stayed</span>
+                                <span className="text-emerald-700">Places Stayed</span>
                             </>
                         }
                         emptyMessage="No places stayed were added for this trip."
@@ -345,7 +343,7 @@ export default function SidebarPanel({
                     </StopSection>
 
                     {/* Activities */}
-                    <StopSection title={<><MapPin className="h-3.5 w-3.5 text-violet-500" /> <span className="text-violet-600">Activities</span></>} emptyMessage="No activities were added for this trip.">
+                    <StopSection title={<><MapPin className="h-3.5 w-3.5 text-violet-500" /> <span className="text-violet-700">Activities</span></>} emptyMessage="No activities were added for this trip.">
                         {review.activities.map((activity) => (
                             <StopItemCard
                                 key={activity.activity_id}
@@ -369,7 +367,7 @@ export default function SidebarPanel({
                         canEdit={isTripOwner}
                     />
 
-                    <div className="flex flex-col gap-3 border-t border-border/40 pt-4">
+                    <div className="flex flex-col gap-3 border-t border-border pt-4">
                         <div className="flex items-center justify-between gap-2">
                             <h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-muted-foreground">
                                 <MessageCircle className="h-3.5 w-3.5" />
@@ -390,20 +388,13 @@ export default function SidebarPanel({
                                     <Heart className={cn("mr-1 h-3.5 w-3.5 transition-transform duration-200", isLiked ? "fill-current scale-110" : "")} />
                                     {review.like_count}
                                 </Button>
-                                <button
-                                    type="button"
-                                    onClick={onLoadComments}
-                                    className="text-xs font-medium text-primary transition-opacity hover:opacity-80"
-                                >
-                                    Refresh
-                                </button>
                             </div>
                         </div>
 
                         {likeError && <p className="text-xs text-destructive">{likeError}</p>}
 
                         {isAuthenticated ? (
-                            <div className="rounded-2xl border border-border/50 bg-secondary/20 p-2 shadow-xs">
+                            <div className="rounded-2xl border border-border bg-card p-2 shadow-xs">
                                 <textarea
                                     value={commentInput}
                                     onChange={(event) => {
@@ -419,7 +410,7 @@ export default function SidebarPanel({
                                     maxLength={1200}
                                 />
                                 <div className="mt-2 flex items-center justify-between">
-                                    <span className="text-xs text-muted-foreground">{commentInput.trim().length}/1200</span>
+                                    <span className="text-xs text-muted-foreground">{commentInput.length > 1000 ? `${commentInput.length}/1200` : ""}</span>
                                     <Button
                                         type="button"
                                         size="sm"
@@ -432,7 +423,7 @@ export default function SidebarPanel({
                                 </div>
                             </div>
                         ) : (
-                            <div className="rounded-2xl border border-dashed border-border/50 p-3">
+                            <div className="rounded-2xl border border-dashed border-border bg-card p-3">
                                 <p className="text-sm text-muted-foreground">Sign up or sign in to leave a comment.</p>
                                 <Button type="button" size="sm" className="mt-2" onClick={onRequireSignInToComment}>
                                     Sign up to comment
@@ -455,7 +446,7 @@ export default function SidebarPanel({
                                         : "";
 
                                     return (
-                                        <div key={comment.comment_id} className="rounded-2xl border border-border/40 border-l-2 border-l-primary/15 bg-background p-3">
+                                        <div key={comment.comment_id} className="rounded-2xl border border-border bg-card p-3">
                                             <div className="mb-1.5 flex items-center gap-2">
                                                 <UserAvatar
                                                     name={authorName}

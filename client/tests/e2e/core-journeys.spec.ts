@@ -207,7 +207,7 @@ test("travel form fits a narrow drawer, reads booking links, and dated travel la
     journey_id: 31, collection_name: "Chicago", mode: "flight", origin_label: "SFO", origin_code: "SFO", destination_label: "ORD", destination_code: "ORD",
     origin_address: null, origin_latitude: null, origin_longitude: null, destination_address: null, destination_latitude: null, destination_longitude: null,
     operator: "United", service_number: "UA100", depart_date: "2026-09-02", depart_time: "08:15", return_date: null, outbound_legs: [], return_legs: [],
-    travelers: ["Sam"], price: null, price_minor: null, currency: null, link_url: "https://www.google.com/travel/flights?q=x", notes: null, distance_meters: null, duration_seconds: 14400,
+    price: null, price_minor: null, currency: null, link_url: "https://www.google.com/travel/flights?q=x", notes: null, distance_meters: null, duration_seconds: 14400,
   };
   const plans = { saved_activity_ids: [], saved_lodging_ids: [], saved_items: [], custom_items: [], journeys: [flight], collections: ["Chicago"] };
   let savedItinerary: { items: Array<{ source_type: string; day_date: string; start_time: string }> } | null = null;
@@ -233,9 +233,7 @@ test("travel form fits a narrow drawer, reads booking links, and dated travel la
   await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Plans" }).click();
   await page.getByTitle('Open "Chicago"').click();
 
-  // Link chip names the site, and the traveller shows on the card.
   await expect(page.getByText("SFO → ORD")).toBeVisible();
-  await expect(page.getByText("Sam", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Add travel" }).click();
   const form = page.getByRole("radiogroup", { name: "How are you travelling?" }).locator("..");
@@ -271,7 +269,7 @@ test("travel added after the itinerary was opened is placed on its date", async 
   await page.route("http://localhost:5001/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/users/me/plans/journeys" && route.request().method() === "POST") {
-      plans.journeys = [{ journey_id: 41, outbound_legs: [], return_legs: [], travelers: [], ...route.request().postDataJSON() }];
+      plans.journeys = [{ journey_id: 41, outbound_legs: [], return_legs: [], ...route.request().postDataJSON() }];
       return route.fulfill({ json: plans });
     }
     if (url.pathname === "/users/me/plans/collections/Chicago/itinerary") {
@@ -324,7 +322,7 @@ test("plans keep long content within the drawer at phone and desktop widths", as
     ],
     journeys: [{
       journey_id: 3, mode: "train", origin_label: travelTitle, destination_label: "Home",
-      notes: longText, travelers: [longText], collection_name: "Weekend away",
+      notes: longText, collection_name: "Weekend away",
       link_url: "https://booking.example.com/long-journey",
     }],
   };

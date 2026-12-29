@@ -119,58 +119,15 @@ function EndpointField({ label, value, onChange, planPlaces }: {
   );
 }
 
-/** "Who's going" — empty means everyone. Suggests names already used in the plan. */
-function TravelersField({ value, onChange, suggestions }: { value: string[]; onChange: (next: string[]) => void; suggestions: string[] }) {
-  const [draft, setDraft] = useState("");
-  const has = (name: string) => value.some((v) => v.toLowerCase() === name.toLowerCase());
-  const add = (name: string) => {
-    const trimmed = name.trim();
-    if (trimmed && !has(trimmed)) onChange([...value, trimmed]);
-    setDraft("");
-  };
-  const offered = suggestions.filter((name) => !has(name));
-  return (
-    <div role="group" aria-label="Who's going" className="flex flex-col gap-1">
-      <span className={LABEL_CLASS}>Who&rsquo;s going</span>
-      <div className="flex flex-wrap items-center gap-1">
-        {value.length === 0 && <span className="rounded-full bg-secondary px-2.5 py-1 text-xs text-foreground">Everyone</span>}
-        {value.map((name) => (
-          <button key={name} type="button" onClick={() => onChange(value.filter((v) => v !== name))} className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-1 text-xs text-primary-foreground" aria-label={`Remove ${name}`}>
-            {name} <X className="h-3 w-3" />
-          </button>
-        ))}
-        {offered.map((name) => (
-          <button key={name} type="button" onClick={() => add(name)} className="rounded-full border border-dashed border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-secondary">
-            + {name}
-          </button>
-        ))}
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(draft); }
-            if (e.key === "Backspace" && !draft && value.length) onChange(value.slice(0, -1));
-          }}
-          onBlur={() => draft && add(draft)}
-          placeholder={value.length ? "Add person" : "Only some people? Add names"}
-          aria-label="Add a traveler"
-          className="h-7 min-w-[8rem] flex-1 rounded-full border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
-        />
-      </div>
-    </div>
-  );
-}
-
 /**
  * One form for every way of getting around. Paste a booking link and we fill in
  * what it tells us (and pick the mode); otherwise say from, to and when. Built to
  * fit a ~320px drawer: everything stacks or sits in two columns.
  */
-export function JourneyForm({ initial, defaultMode = "flight", planPlaces, knownTravelers = [], targetCollectionLabel, onSubmit, onCancel }: {
+export function JourneyForm({ initial, defaultMode = "flight", planPlaces, targetCollectionLabel, onSubmit, onCancel }: {
   initial?: PlanJourney | null;
   defaultMode?: JourneyMode;
   planPlaces: PlanPlace[];
-  knownTravelers?: string[];
   targetCollectionLabel: string | null;
   onSubmit: (payload: PlanJourneyPayload) => void;
   onCancel: () => void;
@@ -188,7 +145,6 @@ export function JourneyForm({ initial, defaultMode = "flight", planPlaces, known
   const [showReturn, setShowReturn] = useState(Boolean(initial?.return_date));
   const [outboundLegs, setOutboundLegs] = useState<FlightLeg[]>(initial?.outbound_legs ?? []);
   const [returnLegs, setReturnLegs] = useState<FlightLeg[]>(initial?.return_legs ?? []);
-  const [travelers, setTravelers] = useState<string[]>(initial?.travelers ?? []);
   const [operator, setOperator] = useState(initial?.operator ?? "");
   const [serviceNumber, setServiceNumber] = useState(initial?.service_number ?? "");
   const [price, setPrice] = useState(initial?.price ?? "");
@@ -243,7 +199,6 @@ export function JourneyForm({ initial, defaultMode = "flight", planPlaces, known
       mode,
       depart_date: departDate || null,
       depart_time: departTime || null,
-      travelers,
       operator: operator.trim() || null,
       service_number: mode === "drive" ? null : serviceNumber.trim() || null,
       price: price.trim() || null,
@@ -388,8 +343,6 @@ export function JourneyForm({ initial, defaultMode = "flight", planPlaces, known
         <button type="button" onClick={() => setShowReturn(true)} className="-mt-1 w-fit text-xs font-medium text-primary hover:underline">+ Add return flight</button>
       )}
 
-      <TravelersField value={travelers} onChange={setTravelers} suggestions={knownTravelers} />
-
       <button type="button" onClick={() => setShowMore((v) => !v)} className="flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground" aria-expanded={showMore}>
         {showMore ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
         {isFlight ? "Airline, price & notes" : "Company, price & notes"}
@@ -426,10 +379,9 @@ function legSummary(legs: FlightLeg[] | null | undefined): string | null {
 }
 
 /** One card for every journey: mode icon, route, when, and the essentials. */
-export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpanded, onToggleExpanded, onSave, onDelete, moveMenu }: {
+export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded, onSave, onDelete, moveMenu }: {
   journey: PlanJourney;
   planPlaces: PlanPlace[];
-  knownTravelers?: string[];
   isExpanded: boolean;
   onToggleExpanded: () => void;
   onSave: (patch: PlanJourneyPayload) => void;
@@ -448,7 +400,6 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
         <JourneyForm
           initial={journey}
           planPlaces={planPlaces}
-          knownTravelers={knownTravelers}
           targetCollectionLabel={journey.collection_name}
           onSubmit={(payload) => { onSave(payload); setIsEditing(false); }}
           onCancel={() => setIsEditing(false)}
@@ -470,8 +421,7 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
         tabIndex={0}
         onClick={onToggleExpanded}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onToggleExpanded(); } }}
-        className={`w-full min-w-0 max-w-full [overflow-wrap:anywhere] cursor-pointer rounded-xl border bg-card transition-all ${isExpanded ? "shadow-md" : "border-border hover:-translate-y-px hover:shadow-sm"}`}
-        style={isExpanded ? { borderColor: `${TRAVEL_COLOR}80` } : undefined}
+        className={`w-full min-w-0 max-w-full [overflow-wrap:anywhere] cursor-pointer rounded-xl border border-l-3 border-l-sky-600 transition-all ${isExpanded ? "border-sky-600/50 bg-sky-50 shadow-md" : "border-border bg-card hover:-translate-y-px hover:shadow-sm"}`}
       >
         <div className="flex items-center gap-3 p-3">
           <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${TRAVEL_COLOR}1a`, color: TRAVEL_COLOR }}>
@@ -483,11 +433,6 @@ export function JourneyCard({ journey, planPlaces, knownTravelers = [], isExpand
               {price && <span className="max-w-full rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground">{price}</span>}
             </div>
             <p className="truncate text-xs text-muted-foreground">{summary || `${meta.label} · add a date`}</p>
-            {(journey.travelers ?? []).length > 0 && (
-              <p className="mt-1 flex flex-wrap gap-1">
-                {journey.travelers.map((name) => <span key={name} className="rounded-full bg-secondary px-1.5 py-px text-[10px] font-medium text-foreground">{name}</span>)}
-              </p>
-            )}
           </div>
           {isExpanded ? <ChevronUp className="h-4 w-4 flex-shrink-0 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 flex-shrink-0 text-muted-foreground" />}
         </div>

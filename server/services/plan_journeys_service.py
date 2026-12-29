@@ -28,7 +28,7 @@ _TEXT_FIELDS = (
 )
 _COORD_FIELDS = ("origin_latitude", "origin_longitude", "destination_latitude", "destination_longitude")
 _INT_FIELDS = ("distance_meters", "duration_seconds", "price_minor")
-_JSON_FIELDS = ("outbound_legs", "return_legs", "travelers")
+_JSON_FIELDS = ("outbound_legs", "return_legs")
 FIELDS = ("mode", *_TEXT_FIELDS, *_COORD_FIELDS, *_INT_FIELDS, *_JSON_FIELDS)
 
 _schema_ready = False
@@ -131,7 +131,6 @@ def ensure_journeys_schema() -> None:
                     return_date TEXT,
                     outbound_legs JSONB NOT NULL DEFAULT '[]'::jsonb,
                     return_legs JSONB NOT NULL DEFAULT '[]'::jsonb,
-                    travelers JSONB NOT NULL DEFAULT '[]'::jsonb,
                     price TEXT,
                     price_minor INTEGER,
                     currency TEXT,
@@ -148,8 +147,6 @@ def ensure_journeys_schema() -> None:
             )
             cur.execute("CREATE INDEX idx_plan_journeys_owner ON plan_journeys (owner_user_id)")
             _backfill(cur)
-        # Columns added after the table first shipped.
-        cur.execute("ALTER TABLE plan_journeys ADD COLUMN IF NOT EXISTS travelers JSONB NOT NULL DEFAULT '[]'::jsonb")
     _schema_ready = True
 
 
@@ -211,15 +208,6 @@ def validate_journey_fields(fields: dict[str, Any], *, partial: bool = False) ->
                 value = max(0, int(value)) if value not in (None, "") else None
             except (TypeError, ValueError) as error:
                 raise ValueError(f"{key} is invalid") from error
-        elif key == "travelers":
-            # Who is on this journey; empty means everyone in the plan.
-            names = value if isinstance(value, list) else []
-            cleaned: list[str] = []
-            for name in names:
-                text = str(name).strip()[:60]
-                if text and text.lower() not in {c.lower() for c in cleaned}:
-                    cleaned.append(text)
-            value = Json(cleaned[:20])
         elif key in _JSON_FIELDS:
             value = Json(value if isinstance(value, list) else [])
         values[key] = value

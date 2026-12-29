@@ -381,7 +381,7 @@ export function StopPreviewList({
   return (
     <div>
       <p className="font-semibold text-foreground">
-        {config.noun}s ({previewStops.length})
+        {kind === "activity" ? "Activities" : "Stays"} ({previewStops.length})
       </p>
       {previewStops.length > 0 ? (
         <div className="mt-2 space-y-2">

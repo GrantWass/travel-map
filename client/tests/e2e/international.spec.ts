@@ -73,7 +73,7 @@ const thailandPlan = {
     name: "Thailand",
     activities: [stop(1, "Wat Pho", "Chiang Mai, Thailand"), stop(2, "Wat Pho", "Sanam Chai Road, Bangkok, Thailand", "Bring a scarf")],
     lodgings: [stop(3, "Riverside Hotel", "Khlong San, Bangkok, Thailand")],
-    journeys: [{ journey_id: 9, collection_name: "Thailand", mode: "train", origin_label: "Bangkok", destination_label: "Chiang Mai", operator: "State Railway", service_number: "9", depart_date: "2027-03-02", depart_time: "18:40", outbound_legs: [], return_legs: [], travelers: [], notes: "Lower berths", link_url: null, price: null, duration_seconds: null, distance_meters: null }],
+    journeys: [{ journey_id: 9, collection_name: "Thailand", mode: "train", origin_label: "Bangkok", destination_label: "Chiang Mai", operator: "State Railway", service_number: "9", depart_date: "2027-03-02", depart_time: "18:40", outbound_legs: [], return_legs: [], notes: "Lower berths", link_url: null, price: null, duration_seconds: null, distance_meters: null }],
     itinerary: { start_date: "2027-03-02", end_date: "2027-03-13", items: [
       item(1, "2027-03-02", "Riverside Hotel", null, null, { schedule_type: "night", end_day_date: null, source_type: "custom", source_id: 3 }),
       item(2, "2027-03-02", "Wat Pho", "10:00:00", "11:30:00", { source_type: "custom", source_id: 2 }),
@@ -140,6 +140,17 @@ test.describe("shared date-line plan", () => {
       await expect(panel.getByRole("region", { name: "Saturday, March 13" })).toBeInViewport();
       await slider.press("Home");
       await expect(slider).toHaveAttribute("aria-valuenow", "1");
+
+      // The same trip by the hour, still read only; a block leads back to its details.
+      await panel.getByRole("button", { name: "Hours", exact: true }).click();
+      const block = panel.locator('[data-hours-day="2027-03-02"]').getByRole("button", { name: /Wat Pho/ });
+      await expect(block).toBeVisible();
+      await expect(panel.locator('[data-hours-day="2027-03-03"]').getByRole("button", { name: /Bangkok → Chiang Mai/ })).toContainText("→ 7:15a");
+      await expect(panel.locator("input")).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath(`shared-hours-${name}.png`) });
+      await block.click();
+      await expect(panel.getByRole("button", { name: "List", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(first.getByText("Bring a scarf")).toBeInViewport();
       await page.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
     });

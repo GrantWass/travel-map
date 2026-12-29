@@ -6,7 +6,8 @@ import { unwrapPoints } from "@/lib/map-geography";
 import "leaflet/dist/leaflet.css";
 
 import type { SharedPlan } from "@/lib/api-client";
-import { createActivityIcon, createLodgingIcon } from "@/components/map-icons";
+import { spreadMarkers } from "@/lib/marker-layout";
+import { createActivityIcon, createLodgingIcon, stopMarkerSize } from "@/components/map-icons";
 
 interface MapPoint {
     kind: "activity" | "lodging";
@@ -95,6 +96,11 @@ export default function SharedPlanMap({ plan }: { plan: SharedPlan }) {
         const points = pointsRef.current ?? [];
         const bounds: [number, number][] = [];
         const positions = unwrapPoints(points.map((point) => [point.latitude, point.longitude]));
+        const offsets = spreadMarkers(points.map((point) => ({
+            latitude: point.latitude,
+            longitude: point.longitude,
+            size: stopMarkerSize({ thumbnail_url: point.thumbnailUrl }),
+        })));
         for (const [index, point] of points.entries()) {
             const marker = L.marker(positions[index], {
                 icon:
@@ -102,10 +108,12 @@ export default function SharedPlanMap({ plan }: { plan: SharedPlan }) {
                         ? createActivityIcon(
                               { activity_id: 0, trip_id: 0, address: null, thumbnail_url: point.thumbnailUrl ?? null, title: point.title, location: null, description: null, latitude: point.latitude, longitude: point.longitude, cost: null },
                               false,
+                              offsets[index],
                           )
                         : createLodgingIcon(
                               { lodge_id: 0, trip_id: 0, address: null, thumbnail_url: point.thumbnailUrl ?? null, title: point.title, description: null, latitude: point.latitude, longitude: point.longitude, cost: null },
                               false,
+                              offsets[index],
                           ),
             }).addTo(map);
 

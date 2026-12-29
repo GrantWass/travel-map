@@ -28,9 +28,13 @@ import { cn } from "@/lib/utils";
 import type { JourneyMode } from "@/lib/api-client";
 import { JOURNEY_ICONS } from "@/components/journey-form";
 import { TRAVEL_COLOR, journeyModeMeta } from "@/lib/journeys";
+import ItineraryDays, { type ItineraryDetails } from "@/components/itinerary-days";
+import ItineraryViewToggle, { type ItineraryView } from "@/components/itinerary-view-toggle";
+import { FOLD_HEIGHT, GUTTER, MAX_HOUR_HEIGHT, MIN_HOUR_HEIGHT, fittingDayCount } from "@/lib/itinerary-grid";
+import { formatHour, formatTime, minutesToTime, timeToMinutes } from "@/lib/itinerary-time";
 import TripDayWindow from "@/components/trip-day-window";
 import { MAX_TRIP_DAYS, addDays, daysInclusive, formatShortDay, isoDay, listDays, parseIsoDay } from "@/lib/calendar-days";
-import { findConflicts, hourScale, layoutLanes, placeDatedTravel, quietOvernightHours, travelLegs, withEnd, withStart, withValidEnd } from "@/lib/itinerary-layout";
+import { findConflicts, hourScale, itineraryDays, placeDatedTravel, quietOvernightHours, segmentsByDay, staysByDay, travelLegs, withEnd, withStart, withValidEnd } from "@/lib/itinerary-layout";
 
 export interface PlanItinerarySource {
   sourceType: PlanItinerarySourceType;
@@ -45,8 +49,8 @@ export interface PlanItinerarySource {
   /** Dated travel is placed on its own day(s) automatically. */
   defaultDate?: string;
   returnDate?: string;
-  /** Who is on it; empty/undefined means everyone. */
-  travelers?: string[];
+  /** What the read-only list shows under the title. */
+  details?: ItineraryDetails;
 }
 
 interface Draft {
@@ -61,16 +65,6 @@ interface Draft {
   endDayDate: string | null;
 }
 
-interface TimedSegment {
-  item: Draft;
-  startMinute: number;
-  endMinute: number;
-  isStart: boolean;
-  isEnd: boolean;
-  lane: number;
-  lanes: number;
-}
-
 interface PlanItineraryProps {
   collectionName: string;
   sharedCollectionId?: number;
@@ -78,36 +72,6 @@ interface PlanItineraryProps {
   /** Travel window from the plan, so the itinerary opens on the right days. */
   defaultStartDate?: string | null;
   defaultEndDate?: string | null;
-}
-
-/** Hour rows grow to fill the screen, within what stays readable. */
-const MIN_HOUR_HEIGHT = 36;
-const MAX_HOUR_HEIGHT = 72;
-/** A folded stretch of night: thin, but still tall enough to tap. */
-const FOLD_HEIGHT = 28;
-const GUTTER = 52;
-
-function formatHour(hour: number) {
-  if (hour === 0) return "12 AM";
-  if (hour === 12) return "12 PM";
-  return `${hour % 12} ${hour < 12 ? "AM" : "PM"}`;
-}
-
-function formatTime(value: string | null) {
-  if (!value) return "";
-  const [hour, minute] = value.split(":").map(Number);
-  return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""}${hour < 12 ? "a" : "p"}`;
-}
-
-function timeToMinutes(value: string | null, fallback = 9 * 60) {
-  if (!value) return fallback;
-  const [hour, minute] = value.split(":").map(Number);
-  return hour * 60 + minute;
-}
-
-function minutesToTime(value: number) {
-  const clamped = Math.max(0, Math.min(23 * 60 + 45, value));
-  return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
 function dayIndex(value: string) {
@@ -181,6 +145,10 @@ function validTripDates(start: string, end: string) {
 export default function PlanItinerary({ collectionName, sharedCollectionId, sources, defaultStartDate, defaultEndDate }: PlanItineraryProps) {
   const firstDay = defaultStartDate ?? isoDay(new Date());
   const [open, setOpen] = useState(false);
+  /** Editing happens on the hours; the list is for reading. */
+  const [view, setView] = useState<ItineraryView>("hours");
+  const listDaysInView = useRef<[string, string] | null>(null);
+  const trackListDays = useCallback((first: string, last: string) => { listDaysInView.current = [first, last]; }, []);
   const [loading, setLoading] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   /** What the server holds, as `stateOf` writes it. Null until loaded: nothing saves before then. */
@@ -320,49 +288,25 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     return !usedSources.has(`${source.sourceType}-${source.sourceId}`);
   });
   const selectedDraft = drafts.find((item) => item.key === selectedDraftKey) ?? null;
-  const timedSegmentsByDay = useMemo(() => {
-    const days = new Map<string, TimedSegment[]>();
-    drafts.forEach((item) => {
-      if (!item.dayDate || item.scheduleType !== "time") return;
-      const endDay = item.endDayDate ?? item.dayDate;
-      for (let index = dayIndex(item.dayDate); index <= dayIndex(endDay); index += 1) {
-        const { day } = splitAbsoluteMinutes(index * 1440);
-        const isStart = day === item.dayDate;
-        const isEnd = day === endDay;
-        const startMinute = isStart ? timeToMinutes(item.startTime) : 0;
-        const endMinute = isEnd ? timeToMinutes(item.endTime, startMinute + 60) : 1440;
-        if (endMinute <= 0) continue; // ended at midnight
-        days.set(day, [...(days.get(day) ?? []), { item, startMinute, endMinute, isStart, isEnd, lane: 0, lanes: 1 }]);
-      }
-    });
-    days.forEach((items) => {
-      items.sort((left, right) => left.startMinute - right.startMinute);
-      const lanes = layoutLanes(items.map((segment) => ({ key: segment.item.key, startMinute: segment.startMinute, endMinute: segment.endMinute })));
-      items.forEach((segment) => Object.assign(segment, lanes.get(segment.item.key) ?? { lane: 0, lanes: 1 }));
-    });
-    return days;
-  }, [drafts]);
-  const travelersOf = (item: Draft) => sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.travelers ?? [];
-  const conflicts = findConflicts(drafts, travelersOf);
+  const timedSegmentsByDay = useMemo(() => segmentsByDay(drafts), [drafts]);
+  const conflicts = findConflicts(drafts);
   const conflictKeys = new Set(conflicts.flatMap((conflict) => [conflict.a, conflict.b]));
   const draftTitle = (key: string) => {
     const item = drafts.find((draft) => draft.key === key);
     return item ? sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.title ?? item.title ?? "Item" : "Item";
   };
+  const listItems = useMemo(
+    () => view === "list" ? drafts.map((item) => ({ ...item, title: sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.title ?? item.title })) : [],
+    [view, drafts, sourceMap],
+  );
+  const listedDays = useMemo(() => itineraryDays(listItems, startDate, endDate), [listItems, startDate, endDate]);
   /** Booked travel: its day (and time, when booked) come from the travel itself. */
   const pinOf = (item: Draft) => {
     const source = item.sourceType === "journey" ? sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "") : undefined;
     if (!source || travelLegs(source).length === 0) return null;
     return { day: true, time: Boolean(source.defaultTime) };
   };
-  const staysByDay = useMemo(() => {
-    const days = new Map<string, Draft[]>();
-    drafts.forEach((item) => {
-      if (!item.dayDate || item.scheduleType !== "night") return;
-      days.set(item.dayDate, [...(days.get(item.dayDate) ?? []), item]);
-    });
-    return days;
-  }, [drafts]);
+  const nightStays = useMemo(() => staysByDay(drafts), [drafts]);
   const scheduledCount = drafts.filter((item) => item.dayDate).length;
   const currentState = stateOf(drafts, startDate, endDate);
   const isDirty = savedState !== null && currentState !== savedState;
@@ -397,7 +341,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   // Only the trip's own days, on one continuous timeline.
   const tripDays = useMemo(() => listDays(startDate, endDate), [endDate, startDate]);
   const timelineWidth = Math.max(0, viewport.width - GUTTER);
-  const fittingDays = Math.max(1, Math.floor(timelineWidth / (timelineWidth < 700 ? 104 : 120)));
+  const fittingDays = fittingDayCount(timelineWidth);
   const showsWholeTrip = tripDays.length <= fittingDays;
   const visibleDays = showsWholeTrip ? Math.max(1, tripDays.length) : fittingDays;
   const dayWidth = timelineWidth / visibleDays;
@@ -446,6 +390,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     if (!scroller || timelineWidth === 0) return;
     const opening = positionedScroller.current !== scroller;
     positionedScroller.current = scroller;
+    if (opening) setFirstVisibleDay(0); // the scroll below reports any other day
     const index = opening ? Math.max(0, tripDays.indexOf(selectedDay ?? "")) : firstVisibleDay;
     scroller.scrollTo({ left: index * dayWidth, behavior: "instant" });
     // Only a new scroller or a new column width should reposition the timeline.
@@ -461,6 +406,17 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     // Only a height change can cover it; picking a time never should scroll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scroller, trayOpen, viewport.height]);
+
+  /** Switch views without losing your place. */
+  function switchView(next: ItineraryView) {
+    const range = listDaysInView.current;
+    if (next === "hours" && range && (!selectedDay || selectedDay < range[0] || selectedDay > range[1])) setSelectedDay(range[0]);
+    if (next === "list") {
+      listDaysInView.current = null;
+      setSelectedDraftKey(null);
+    }
+    setView(next);
+  }
 
   function trackScroll(element: HTMLDivElement) {
     if (dayWidth <= 0) return;
@@ -734,15 +690,16 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                 <h2 className="truncate text-sm font-semibold text-foreground">{collectionName}</h2>
                 <p className="truncate text-xs text-muted-foreground">{tripLength > 0 && `${tripLength} ${tripLength === 1 ? "day" : "days"} · `}{`${scheduledCount} scheduled`}</p>
               </div>
-              <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
+              {view === "hours" && <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
                 <input type="date" aria-label="Itinerary start date" value={startDate} onChange={(event) => updateTripDates(event.target.value, endDate)} className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:flex-none" />
                 <span className="text-muted-foreground">–</span>
                 <input type="date" aria-label="Itinerary end date" value={endDate} min={startDate} onChange={(event) => updateTripDates(startDate, event.target.value)} className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:flex-none" />
-              </div>
+              </div>}
               <div className="ml-auto flex flex-shrink-0 items-center gap-1">
                 <p role="status" className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
                   {savedState === null ? null : saving ? <><Loader2 className="h-3 w-3 animate-spin" />Saving…</> : error || dateError ? "Not saved" : isDirty ? "Saving…" : <><Check className="h-3 w-3" />Saved</>}
                 </p>
+                <ItineraryViewToggle view={view} onChange={switchView} />
               </div>
             </header>
 
@@ -752,10 +709,18 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                 ? <button type="button" onClick={loadLatest} className="flex-shrink-0 font-semibold underline underline-offset-2">{hasConflict ? "Load latest" : "Try again"}</button>
                 : <button type="button" disabled={saving} onClick={() => void saveLatest()} className="flex-shrink-0 font-semibold underline underline-offset-2">Retry</button>)}
             </div>}
-            {outsideCount > 0 && !loading && <p className="flex flex-shrink-0 items-center gap-2 border-b border-border/60 px-4 py-1.5 text-xs text-muted-foreground">{outsideCount} {outsideCount === 1 ? "item falls" : "items fall"} outside these dates.<button type="button" onClick={() => updateTripDates(outsideDays[0] < startDate ? outsideDays[0] : startDate, outsideDays[outsideDays.length - 1] > endDate ? outsideDays[outsideDays.length - 1] : endDate)} className="font-semibold text-primary hover:underline">Extend dates</button></p>}
+            {view === "hours" && outsideCount > 0 && !loading && <p className="flex flex-shrink-0 items-center gap-2 border-b border-border/60 px-4 py-1.5 text-xs text-muted-foreground">{outsideCount} {outsideCount === 1 ? "item falls" : "items fall"} outside these dates.<button type="button" onClick={() => updateTripDates(outsideDays[0] < startDate ? outsideDays[0] : startDate, outsideDays[outsideDays.length - 1] > endDate ? outsideDays[outsideDays.length - 1] : endDate)} className="font-semibold text-primary hover:underline">Extend dates</button></p>}
 
             {loading ? (
               <div className="flex min-h-0 flex-1 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+            ) : view === "list" ? (
+              <ItineraryDays
+                days={listedDays}
+                items={listItems}
+                detailsOf={(item) => sourceMap.get(`${item.sourceType}-${item.sourceId}`)?.details ?? {}}
+                initialDay={selectedDay}
+                onViewDays={trackListDays}
+              />
             ) : (
               <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -787,7 +752,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                         {tripDays.map((iso) => (
                           <div key={`night-${iso}`} className="relative min-h-8 min-w-0 space-y-0.5 border-l border-t border-border/60 bg-emerald-500/[0.04] p-1">
                             <button type="button" onClick={() => { setSelectedDay(iso); setSelectedDraftKey(null); setTrayOpen(true); }} className="absolute inset-0" aria-label={`Select night of ${formatDay(iso)}`} />
-                            {(staysByDay.get(iso) ?? []).map((item) => {
+                            {(nightStays.get(iso) ?? []).map((item) => {
                               const title = sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.title ?? item.title ?? "Stay";
                               return <button key={item.key} type="button" onClick={() => selectDraft(item, iso)} className={cn("relative block w-full truncate rounded-md bg-emerald-600 px-1.5 py-1 text-left text-[11px] font-medium text-white shadow-sm", selectedDraftKey === item.key && "ring-2 ring-foreground/40")} title={title}>{title}</button>;
                             })}
@@ -852,7 +817,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                         const timeLabel = segment.isStart && segment.isEnd ? `${formatTime(item.startTime)}–${formatTime(item.endTime)}` : segment.isStart ? `${formatTime(item.startTime)} →` : segment.isEnd ? `→ ${formatTime(item.endTime)}` : "Continues";
                         return <button key={`${item.key}-${iso}`} type="button" onPointerDown={(event) => moveTime(item, event)} onClick={(event) => { event.stopPropagation(); if (dragMoved.current) { dragMoved.current = false; return; } setSelectedTime(segment.isStart ? item.startTime ?? "09:00" : minutesToTime(segment.startMinute)); selectDraft(item, iso); }} className={cn("absolute z-10 flex touch-none flex-col items-stretch justify-start overflow-visible rounded-md border-l-[3px] px-1.5 py-1 text-left shadow-sm transition hover:brightness-95 active:cursor-grabbing", mode ? "text-white" : "border-primary bg-primary/90 text-primary-foreground", pinOf(item)?.time ? "cursor-pointer" : "cursor-grab active:cursor-grabbing", conflictKeys.has(item.key) && "ring-2 ring-amber-400", selectedDraftKey === item.key && "ring-2 ring-foreground/40 ring-offset-1", draggingKey === item.key && "z-30 scale-[1.02] opacity-80 shadow-lg")} style={{ top, height, left: `calc(${(segment.lane / segment.lanes) * 100}% + 2px)`, width: `calc(${100 / segment.lanes}% - 4px)`, ...(mode ? { backgroundColor: TRAVEL_COLOR, borderLeftColor: "rgba(0,0,0,0.25)" } : {}) }} title={`${pinOf(item)?.time ? "Booked time — edit the travel to change it" : pinOf(item) ? "Booked day — drag to change the time" : "Drag to reschedule"} · ${formatDay(item.dayDate!)} ${formatTime(item.startTime)} to ${formatDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)} · ${source?.title ?? item.title ?? "Item"}`}>
                           {segment.isStart && <span role="slider" tabIndex={0} aria-label={`Adjust start for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.startTime)} aria-valuetext={`${formatDay(item.dayDate!)} ${formatTime(item.startTime)}`} onPointerDown={(event) => resizeTime(item, "start", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "start", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -top-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
-                          <span className="flex items-center gap-0.5 text-xs font-semibold leading-tight">{mode && ModeIcon && <ModeIcon className="mr-0.5 h-3.5 w-3.5 flex-shrink-0" aria-label={journeyModeMeta(mode).label} />}{pinOf(item) && <Pin className="h-2.5 w-2.5 flex-shrink-0" aria-label="Booked" />}{conflictKeys.has(item.key) && <AlertTriangle className="h-2.5 w-2.5 flex-shrink-0 text-amber-200" aria-label="Overlaps" />}<span className={height >= 56 ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate"}>{source?.title ?? item.title}</span></span><span className={cn("block truncate text-[11px] opacity-90", height < 36 && "hidden")}>{timeLabel}{source?.travelers?.length ? ` · ${source.travelers.join(", ")}` : ""}</span>
+                          <span className="flex items-center gap-0.5 text-xs font-semibold leading-tight">{mode && ModeIcon && <ModeIcon className="mr-0.5 h-3.5 w-3.5 flex-shrink-0" aria-label={journeyModeMeta(mode).label} />}{pinOf(item) && <Pin className="h-2.5 w-2.5 flex-shrink-0" aria-label="Booked" />}{conflictKeys.has(item.key) && <AlertTriangle className="h-2.5 w-2.5 flex-shrink-0 text-amber-200" aria-label="Overlaps" />}<span className={height >= 56 ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate"}>{source?.title ?? item.title}</span></span><span className={cn("block truncate text-[11px] opacity-90", height < 36 && "hidden")}>{timeLabel}</span>
                           {segment.isEnd && <span role="slider" tabIndex={0} aria-label={`Adjust end for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.endTime, timeToMinutes(item.startTime) + 60)} aria-valuetext={`${formatDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)}`} onPointerDown={(event) => resizeTime(item, "end", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "end", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -bottom-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
                         </button>;
                       })}
@@ -908,7 +873,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                       {conflicts.map((conflict) => (
                         <button key={`${conflict.a}-${conflict.b}`} type="button" onClick={() => { setSelectedDay(conflict.day); setSelectedDraftKey(conflict.b); scrollToDay(conflict.day); }} className="flex items-start gap-1.5 text-left text-amber-700 hover:underline dark:text-amber-400">
                           <AlertTriangle className="mt-0.5 h-3 w-3 flex-shrink-0" />
-                          <span className="min-w-0 [overflow-wrap:anywhere]">{formatShortDay(conflict.day)}: <strong>{draftTitle(conflict.a)}</strong> overlaps <strong>{draftTitle(conflict.b)}</strong>{conflict.people ? ` for ${conflict.people.join(", ")}` : ""}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{formatShortDay(conflict.day)}: <strong>{draftTitle(conflict.a)}</strong> overlaps <strong>{draftTitle(conflict.b)}</strong></span>
                         </button>
                       ))}
                     </div>}

@@ -187,8 +187,6 @@ function TripsPageContent() {
   const [draftStatus, setDraftStatus] = useState<"restored" | "saving" | "saved" | null>(null);
   const hasRestoredDraftRef = useRef(false);
   const draftKey = userId ? `travel-map:trip-draft:v${TRIP_DRAFT_VERSION}:${userId}` : null;
-  const previewLodgings = lodgings.filter(hasStopContent);
-  const previewActivities = activities.filter(hasStopContent);
 
   useEffect(() => {
     if (isEditMode || !draftKey || hasRestoredDraftRef.current) return;

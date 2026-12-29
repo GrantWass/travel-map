@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import dynamic from "next/dynamic";
 import { Loader2, MapPin, X } from "lucide-react";
 
@@ -39,9 +39,13 @@ export default function PlacePicker({
     cityContext = null,
     allowMapPin = false,
 }: PlacePickerProps) {
+    const inputId = useId();
     const editingSelectionRef = useRef(false);
     const [query, setQuery] = useState(value?.label || "");
     const [results, setResults] = useState<PlaceSuggestion[]>([]);
+    const [activeIndex, setActiveIndex] = useState(0);
+    // Enter was pressed before the results arrived; take the top one when they do.
+    const pickTopWhenReadyRef = useRef(false);
     const [isOpen, setIsOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [isResolvingSelection, setIsResolvingSelection] = useState(false);
@@ -109,8 +113,28 @@ export default function PlacePicker({
         setQuery(value?.label || "");
     }, [value?.label]);
 
+    function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") {
+            // Never submit a surrounding form from the place search.
+            event.preventDefault();
+            if (value || !isOpen || isResolvingSelection || query.trim().length < 2) return;
+            if (isLoading) pickTopWhenReadyRef.current = true;
+            else if (results.length > 0) void selectResult(results[activeIndex] ?? results[0]);
+        } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && isOpen && results.length > 0) {
+            event.preventDefault();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            setActiveIndex((index) => (index + step + results.length) % results.length);
+        } else if (event.key === "Escape" && isOpen) {
+            event.stopPropagation();
+            pickTopWhenReadyRef.current = false;
+            setIsOpen(false);
+        }
+    }
+
     useEffect(() => {
         const trimmed = query.trim();
+        pickTopWhenReadyRef.current = false;
         if (!isOpen || trimmed.length < 2) {
             setResults([]);
             setIsLoading(false);
@@ -148,7 +172,11 @@ export default function PlacePicker({
                 }
 
                 if (active) {
-                    setResults(Array.isArray(payload?.places) ? payload.places : []);
+                    const places: PlaceSuggestion[] = Array.isArray(payload?.places) ? payload.places : [];
+                    setResults(places);
+                    setActiveIndex(0);
+                    if (pickTopWhenReadyRef.current && places.length > 0) void selectResult(places[0]);
+                    pickTopWhenReadyRef.current = false;
                 }
             } catch (error) {
                 if (active && !(error instanceof DOMException && error.name === "AbortError")) {
@@ -165,6 +193,8 @@ export default function PlacePicker({
             window.clearTimeout(timeoutId);
             controller.abort();
         };
+        // selectResult only reads props and refs; re-searching when it changes would be wasteful.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cityContext, isOpen, mode, query]);
 
     const showSuggestions = useMemo(() => {
@@ -173,18 +203,23 @@ export default function PlacePicker({
 
     return (
         <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{label}</label>
+            {label && <label htmlFor={inputId} className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{label}</label>}
             <div className="relative">
                 <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2.5 shadow-md">
                     <MapPin className="h-4 w-4 text-primary" />
                     <input
+                        id={inputId}
+                        aria-label={label ? undefined : placeholder}
+                        autoComplete="off"
                         value={query}
+                        onKeyDown={handleKeyDown}
                         onFocus={() => setIsOpen(true)}
                         onBlur={() => {
                             window.setTimeout(() => setIsOpen(false), 120);
                         }}
                         onChange={(event) => {
                             setQuery(event.target.value);
+                            setIsOpen(true);
                             if (value) {
                                 editingSelectionRef.current = true;
                                 onChange(null);
@@ -221,21 +256,22 @@ export default function PlacePicker({
                                 Finding location...
                             </div>
                         ) : results.length > 0 ? (
-                            results.map((result) => (
+                            results.map((result, index) => (
                                 <button
                                     key={`${result.placeId ?? result.label}-${result.latitude ?? ""}-${result.longitude ?? ""}`}
                                     type="button"
                                     onMouseDown={(event) => {
                                         event.preventDefault();
-                                        void selectResult(result as PlaceSuggestion);
+                                        void selectResult(result);
                                     }}
-                                    className="w-full rounded-lg px-3 py-2 text-left text-sm text-foreground/80 transition-all duration-200 hover:bg-secondary hover:shadow-xs"
+                                    onMouseEnter={() => setActiveIndex(index)}
+                                    className={`w-full rounded-lg px-3 py-2 text-left text-sm text-foreground/80 ${index === activeIndex ? "bg-secondary" : ""}`}
                                 >
                                     {result.label}
-                                    {(result as PlaceSuggestion).address &&
-                                        (result as PlaceSuggestion).address !== (result as PlaceSuggestion).label && (
+                                    {result.address &&
+                                        result.address !== result.label && (
                                             <span className="block truncate text-xs text-muted-foreground/70">
-                                                {(result as PlaceSuggestion).address}
+                                                {result.address}
                                             </span>
                                         )}
                                 </button>
@@ -249,42 +285,27 @@ export default function PlacePicker({
                 ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                {value ? (
-                    <p className="text-xs text-muted-foreground">
-                        Selected: <span className="font-medium text-foreground/80">{value.label}</span>
-                    </p>
-                ) : (
-                    <span className="text-xs text-muted-foreground">
-                        {mode === "city" && allowMapPin
-                            ? "Search a city, or drop a pin for a precise location."
-                            : mode === "city"
-                              ? "Pick a broad area like a city or suburb."
-                              : "Search an address or drop a pin on the map."}
-                    </span>
-                )}
-
-                {allowMapPin ? (
+            {allowMapPin && (
+                <>
                     <button
                         type="button"
                         onClick={() => setMapPickerOpen(true)}
-                        className="rounded-full border border-input bg-card px-3 py-1 text-xs font-semibold text-foreground/80 transition-all duration-200 hover:bg-secondary hover:shadow-xs"
+                        className="text-xs font-semibold text-primary hover:underline"
                     >
-                        Drop pin on map
+                        Or drop a pin on the map
                     </button>
-                ) : null}
-            </div>
-
-            <PinMapPicker
-                open={mapPickerOpen}
-                cityContext={cityContext}
-                initialValue={value}
-                onClose={() => setMapPickerOpen(false)}
-                onConfirm={(place) => {
-                    onChange(place);
-                    setQuery(place.label);
-                }}
-            />
+                    <PinMapPicker
+                        open={mapPickerOpen}
+                        cityContext={cityContext}
+                        initialValue={value}
+                        onClose={() => setMapPickerOpen(false)}
+                        onConfirm={(place) => {
+                            onChange(place);
+                            setQuery(place.label);
+                        }}
+                    />
+                </>
+            )}
         </div>
     );
 }

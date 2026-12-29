@@ -1,7 +1,9 @@
 /**
  * Pure itinerary helpers: put dated travel on its days, lay overlapping blocks
- * side by side, and spot real conflicts (the same people double-booked).
+ * side by side, and spot overlapping plans.
  */
+
+import { listDays } from "./calendar-days";
 
 export interface ItineraryDraftLike {
   key: string;
@@ -147,27 +149,67 @@ export function layoutLanes(segments: LaneSegment[]): Map<string, { lane: number
   return result;
 }
 
-/** Empty list = everyone. Two groups clash when they share at least one person. */
-export function sharePeople(a: string[], b: string[]): boolean {
-  if (a.length === 0 || b.length === 0) return true;
-  const lower = new Set(a.map((name) => name.toLowerCase()));
-  return b.some((name) => lower.has(name.toLowerCase()));
+export interface TimedSegment<T extends ItineraryDraftLike> {
+  item: T;
+  startMinute: number;
+  endMinute: number;
+  isStart: boolean;
+  isEnd: boolean;
+  lane: number;
+  lanes: number;
+}
+
+/** Each day's timed blocks, split at midnight and packed into lanes. */
+export function segmentsByDay<T extends ItineraryDraftLike>(items: T[]): Map<string, TimedSegment<T>[]> {
+  const days = new Map<string, TimedSegment<T>[]>();
+  items.forEach((item) => {
+    if (!item.dayDate || item.scheduleType !== "time") return;
+    const endDay = item.endDayDate ?? item.dayDate;
+    for (let index = dayNumber(item.dayDate); index <= dayNumber(endDay); index += 1) {
+      const { day } = fromAbsolute(index * 1440);
+      const isStart = day === item.dayDate;
+      const isEnd = day === endDay;
+      const startMinute = isStart ? toMinutes(item.startTime, 9 * 60) : 0;
+      const endMinute = isEnd ? toMinutes(item.endTime, startMinute + 60) : 1440;
+      if (endMinute <= 0) continue; // ended at midnight
+      days.set(day, [...(days.get(day) ?? []), { item, startMinute, endMinute, isStart, isEnd, lane: 0, lanes: 1 }]);
+    }
+  });
+  days.forEach((segments) => {
+    segments.sort((left, right) => left.startMinute - right.startMinute);
+    const lanes = layoutLanes(segments.map(({ item, startMinute, endMinute }) => ({ key: item.key, startMinute, endMinute })));
+    segments.forEach((segment) => Object.assign(segment, lanes.get(segment.item.key)));
+  });
+  return days;
+}
+
+/** The night's stay (or stays) for each day. */
+export function staysByDay<T extends ItineraryDraftLike>(items: T[]): Map<string, T[]> {
+  const days = new Map<string, T[]>();
+  items.forEach((item) => {
+    if (item.dayDate && item.scheduleType === "night") days.set(item.dayDate, [...(days.get(item.dayDate) ?? []), item]);
+  });
+  return days;
+}
+
+/** The trip's own days, stretched to cover anything scheduled outside them. */
+export function itineraryDays(items: ItineraryDraftLike[], start: string | null, end: string | null): string[] {
+  const dates = [start, end, ...items.flatMap((item) => item.dayDate ? [item.dayDate, item.endDayDate] : [])]
+    .filter((day): day is string => Boolean(day)).sort();
+  return listDays(dates[0], dates[dates.length - 1]);
 }
 
 export interface Conflict {
   a: string;
   b: string;
   day: string;
-  /** Who is double-booked, or null when it affects everyone. */
-  people: string[] | null;
 }
 
 /**
- * Timed items that overlap for at least one shared person. Two pieces of travel
- * at once usually means different people coming from different places, so those
- * only clash when both name the same traveller.
+ * Timed items that overlap. Two pieces of travel at once usually means people
+ * coming from different places, so those never clash.
  */
-export function findConflicts<T extends ItineraryDraftLike>(drafts: T[], travelersOf: (item: T) => string[]): Conflict[] {
+export function findConflicts(drafts: ItineraryDraftLike[]): Conflict[] {
   const timed = drafts
     .filter((d) => d.dayDate && d.scheduleType === "time")
     .sort((a, b) => absoluteStart(a) - absoluteStart(b));
@@ -178,13 +220,8 @@ export function findConflicts<T extends ItineraryDraftLike>(drafts: T[], travele
       const second = timed[j];
       if (absoluteStart(second) >= absoluteEnd(first)) break;
       if (first.sourceType && first.sourceType === second.sourceType && first.sourceId === second.sourceId) continue;
-      const peopleA = travelersOf(first);
-      const peopleB = travelersOf(second);
-      const bothTravel = first.sourceType === "journey" && second.sourceType === "journey";
-      if (bothTravel && (peopleA.length === 0 || peopleB.length === 0)) continue;
-      if (!sharePeople(peopleA, peopleB)) continue;
-      const shared = peopleA.length === 0 ? peopleB : peopleB.length === 0 ? peopleA : peopleA.filter((n) => peopleB.some((m) => m.toLowerCase() === n.toLowerCase()));
-      conflicts.push({ a: first.key, b: second.key, day: second.dayDate!, people: shared.length ? shared : null });
+      if (first.sourceType === "journey" && second.sourceType === "journey") continue;
+      conflicts.push({ a: first.key, b: second.key, day: second.dayDate! });
     }
   }
   return conflicts;

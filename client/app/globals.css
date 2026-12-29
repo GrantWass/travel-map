@@ -17,13 +17,13 @@
   --secondary: oklch(0.95 0.012 80);
   --secondary-foreground: oklch(0.3 0.02 60);
   --muted: oklch(0.94 0.012 80);
-  --muted-foreground: oklch(0.55 0.025 70);
+  --muted-foreground: oklch(0.47 0.025 70);
   --accent: oklch(0.666 0.179 58);
   --accent-foreground: oklch(0.99 0.005 80);
   --success: oklch(0.627 0.129 155);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.99 0.005 80);
-  --border: oklch(0.88 0.016 75);
+  --border: oklch(0.86 0.018 75);
   --input: oklch(0.88 0.016 75);
   --ring: oklch(0.666 0.179 58);
   --radius: 0.75rem;
