@@ -247,7 +247,7 @@ test("travel form fits a narrow drawer, reads booking links, and dated travel la
 
   // Opening the itinerary puts the dated flight on its booked day and widens the window to include it.
   await page.getByRole("button", { name: "Open itinerary for Chicago" }).click();
-  await expect(page.getByText(/Placed SFO → ORD on its booked dates/)).toBeVisible();
+  await expect(page.getByText(/Placed SFO → ORD on its booked dates/).filter({ visible: true })).toBeVisible();
   await expect.poll(() => savedItinerary?.items[0]).toMatchObject({ source_type: "journey", day_date: "2026-09-02", start_time: "08:15" });
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
 });
@@ -297,7 +297,7 @@ test("travel added after the itinerary was opened is placed on its date", async 
   await page.getByRole("button", { name: "Add ferry", exact: true }).click();
 
   await page.getByRole("button", { name: "Open itinerary for Chicago" }).click();
-  await expect(page.getByText(/Placed Harbor → Island on its booked dates/)).toBeVisible();
+  await expect(page.getByText(/Placed Harbor → Island on its booked dates/).filter({ visible: true })).toBeVisible();
   // The ferry is after the old window, so the window stretches to include it.
   await expect.poll(() => saved?.items[0]).toMatchObject({ source_type: "journey", day_date: "2026-09-07" });
 });
