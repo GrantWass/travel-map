@@ -183,7 +183,13 @@ test("plans can calculate, save, map, and schedule a drive", async ({ page }, te
   await page.getByRole("button", { name: "Add travel" }).click();
   await page.getByRole("radio", { name: "Drive" }).click();
   await page.getByRole("group", { name: "From" }).getByRole("button", { name: "Hotel", exact: true }).click();
-  await page.getByRole("group", { name: "To" }).getByRole("button", { name: "Museum", exact: true }).click();
+  const to = page.getByRole("group", { name: "To", exact: true });
+  await expect(to.getByRole("button", { name: "Museum", exact: true })).toHaveCount(0);
+  await to.getByRole("button", { name: "Activities" }).click();
+  await to.getByRole("button", { name: "Museum", exact: true }).click();
+  // Chosen, it folds to one line and can be reopened.
+  await to.getByRole("button", { name: "Change to: Museum" }).click();
+  await to.getByRole("button", { name: "Museum", exact: true }).click();
   await page.getByRole("button", { name: "Add drive", exact: true }).click();
 
   await expect(page.getByText("Hotel → Museum")).toBeVisible();

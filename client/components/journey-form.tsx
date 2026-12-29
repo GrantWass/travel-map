@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bus, Car, ChevronDown, ChevronUp, Loader2, Pencil, Plane, Ship, TrainFront, Trash2, X } from "lucide-react";
+import { Bus, Car, ChevronDown, ChevronUp, Loader2, MapPin, Pencil, Plane, Ship, TrainFront, Trash2, X } from "lucide-react";
 
 import ConfirmDialog from "@/components/confirm-dialog";
 import PlacePicker from "@/components/place-picker";
@@ -26,6 +26,7 @@ export const JOURNEY_ICONS: Record<JourneyMode, typeof Plane> = {
 /** A place already in the plan, offered as a one-tap From/To choice. */
 export interface PlanPlace {
   key: string;
+  kind: "stay" | "activity";
   label: string;
   address: string | null;
   latitude: number;
@@ -49,48 +50,70 @@ function normalizeLink(value: string): string | null {
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
-/** From/To for ground travel: tap a place from the plan, or search anywhere. */
+type EndpointTab = PlanPlace["kind"] | "search";
+
+/** From/To for ground travel: a stay or activity from the plan, or a search. Folds to one line once chosen. */
 function EndpointField({ label, value, onChange, planPlaces }: {
   label: string;
   value: PlaceOption | null;
   onChange: (value: PlaceOption | null) => void;
   planPlaces: PlanPlace[];
 }) {
-  const [searching, setSearching] = useState(planPlaces.length === 0 || (value !== null && !planPlaces.some((p) => p.label === value.label)));
+  const isValue = (place: PlanPlace) => value?.label === place.label && value.latitude === place.latitude;
+  const tabs = ([["stay", "Stays"], ["activity", "Activities"], ["search", "Search"]] as [EndpointTab, string][])
+    .filter(([tab]) => tab === "search" || planPlaces.some((place) => place.kind === tab));
+  const [tab, setTab] = useState<EndpointTab>(value ? planPlaces.find(isValue)?.kind ?? "search" : tabs[0][0]);
+  const [changing, setChanging] = useState(false);
+  const choose = (place: PlaceOption | null) => {
+    onChange(place);
+    if (place) setChanging(false);
+  };
+
   return (
-    <div role="group" aria-label={label} className="flex flex-col gap-1">
+    <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-1">
       <span className={LABEL_CLASS}>{label}</span>
-      {!searching && (
-        <div className="flex flex-wrap gap-1">
-          {planPlaces.map((place) => {
-            const active = value?.label === place.label && value.latitude === place.latitude;
-            return (
-              <button
-                key={place.key}
-                type="button"
-                onClick={() => onChange(active ? null : { label: place.label, address: place.address ?? place.label, latitude: place.latitude, longitude: place.longitude })}
-                className={`max-w-[11rem] truncate rounded-full border px-2.5 py-1 text-xs transition-colors ${active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground hover:bg-secondary"}`}
-              >
-                {place.label}
-              </button>
-            );
-          })}
-          <button type="button" onClick={() => setSearching(true)} className="rounded-full border border-dashed border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-secondary">
-            Somewhere else…
-          </button>
-        </div>
-      )}
-      {searching && (
-        <div className="flex items-start gap-1">
-          <div className="min-w-0 flex-1">
-            <PlacePicker label="" placeholder="Search a city, station, address…" value={value} onChange={onChange} mode="address" />
-          </div>
-          {planPlaces.length > 0 && (
-            <button type="button" onClick={() => setSearching(false)} className="mt-1.5 flex-shrink-0 text-[11px] text-muted-foreground hover:text-foreground hover:underline">
-              Plan places
-            </button>
+      {value && !changing ? (
+        <button type="button" onClick={() => setChanging(true)} aria-label={`Change ${label.toLowerCase()}: ${value.label}`} className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-2 text-left text-xs hover:bg-secondary">
+          <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-primary" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{value.label}</span>
+          <span className="flex-shrink-0 text-muted-foreground">Change</span>
+        </button>
+      ) : (
+        <>
+          {tabs.length > 1 && (
+            <div className="flex gap-0.5 rounded-lg bg-secondary/60 p-0.5">
+              {tabs.map(([option, name]) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={tab === option}
+                  onClick={() => setTab(option)}
+                  className={`min-w-0 flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${tab === option ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
           )}
-        </div>
+          {tab === "search" ? (
+            <PlacePicker label="" placeholder="Search a city, station, address…" value={value} onChange={choose} mode="address" />
+          ) : (
+            <ul className="max-h-36 overflow-y-auto overscroll-contain rounded-lg border border-border bg-background p-1">
+              {planPlaces.filter((place) => place.kind === tab).map((place) => (
+                <li key={place.key}>
+                  <button
+                    type="button"
+                    aria-current={isValue(place) ? "true" : undefined}
+                    onClick={() => choose({ label: place.label, address: place.address ?? place.label, latitude: place.latitude, longitude: place.longitude })}
+                    className={`block w-full truncate rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-secondary ${isValue(place) ? "bg-primary/10 font-semibold" : ""}`}
+                  >
+                    {place.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );

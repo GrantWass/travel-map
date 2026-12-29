@@ -896,12 +896,12 @@ export default function PlansSidebarPanel({
   /** Mapped places in a plan, offered as one-tap From/To choices when adding travel. */
   function planPlacesFor(collection: string | null): PlanPlace[] {
     const { activities, lodgings, custom } = itemsIn(collection);
-    const toPlace = (key: string, label: string, address: string | null | undefined, lat: unknown, lng: unknown): PlanPlace[] =>
-      typeof lat === "number" && typeof lng === "number" ? [{ key, label, address: address ?? null, latitude: lat, longitude: lng }] : [];
+    const toPlace = (kind: PlanPlace["kind"], key: string, label: string, address: string | null | undefined, lat: unknown, lng: unknown): PlanPlace[] =>
+      typeof lat === "number" && typeof lng === "number" ? [{ kind, key, label, address: address ?? null, latitude: lat, longitude: lng }] : [];
     return [
-      ...lodgings.flatMap(({ lodging: l }) => toPlace(`lodging-${l.lodge_id}`, l.title || "Untitled stay", l.address, l.latitude, l.longitude)),
-      ...custom.flatMap((c) => toPlace(`custom-${c.custom_item_id}`, c.title || "Untitled place", c.address, c.latitude, c.longitude)),
-      ...activities.flatMap(({ activity: a }) => toPlace(`activity-${a.activity_id}`, a.title || "Untitled activity", a.address, a.latitude, a.longitude)),
+      ...lodgings.flatMap(({ lodging: l }) => toPlace("stay", `lodging-${l.lodge_id}`, l.title || "Untitled stay", l.address, l.latitude, l.longitude)),
+      ...custom.flatMap((c) => toPlace(c.item_type === "lodging" ? "stay" : "activity", `custom-${c.custom_item_id}`, c.title || "Untitled place", c.address, c.latitude, c.longitude)),
+      ...activities.flatMap(({ activity: a }) => toPlace("activity", `activity-${a.activity_id}`, a.title || "Untitled activity", a.address, a.latitude, a.longitude)),
     ];
   }
 
