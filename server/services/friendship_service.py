@@ -50,6 +50,7 @@ def create_friend_request(*, requester_id: int, addressee_id: int) -> dict[str, 
             """
             INSERT INTO friendships (requester_id, addressee_id, status)
             VALUES (%s, %s, 'pending')
+            ON CONFLICT DO NOTHING -- both asked at the same moment
             RETURNING id, requester_id, addressee_id, status
             """,
             (requester_id, addressee_id),
