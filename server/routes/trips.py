@@ -23,7 +23,8 @@ from services.trip_service import (
     list_trip_comments,
     list_trips,
     update_trip,
-    update_trip_like_count,
+    list_liked_trip_ids,
+    set_trip_like,
 )
 
 trips_bp = Blueprint("trips", __name__)
@@ -246,11 +247,17 @@ def create_trip_comment_route(trip_id: int):
     return jsonify({"message": "comment created", "comment": comment}), 201
 
 
+@trips_bp.route("/users/me/likes", methods=["GET"])
+def my_trip_likes_route():
+    user = require_authenticated_user()
+    return jsonify({"trip_ids": list_liked_trip_ids(user_id=user["user_id"])}), 200
+
+
 @trips_bp.route("/trips/<int:trip_id>/likes", methods=["POST"])
 def add_trip_like_route(trip_id: int):
     user = require_authenticated_user()
 
-    like_count = update_trip_like_count(trip_id=trip_id, viewer_user_id=user["user_id"], delta=1)
+    like_count = set_trip_like(trip_id=trip_id, user_id=user["user_id"], liked=True)
     return jsonify({"trip_id": trip_id, "like_count": like_count}), 200
 
 
@@ -258,7 +265,7 @@ def add_trip_like_route(trip_id: int):
 def remove_trip_like_route(trip_id: int):
     user = require_authenticated_user()
 
-    like_count = update_trip_like_count(trip_id=trip_id, viewer_user_id=user["user_id"], delta=-1)
+    like_count = set_trip_like(trip_id=trip_id, user_id=user["user_id"], liked=False)
     return jsonify({"trip_id": trip_id, "like_count": like_count}), 200
 
 

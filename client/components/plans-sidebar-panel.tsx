@@ -1038,10 +1038,10 @@ export default function PlansSidebarPanel({
         <StopSection title={<><Plane className="h-3.5 w-3.5 text-sky-500" /> <span className="text-sky-700">Travel</span></>}>
           {items.journeys.map((journey) => journeyRow(journey, places))}
         </StopSection>
-        <StopSection title={<><BedDouble className="h-3.5 w-3.5 text-emerald-500" /> <span className="text-emerald-700">Stays</span></>}>
+        <StopSection title={<><BedDouble className="h-3.5 w-3.5 text-stay" /> <span className="text-stay-ink">Stays</span></>}>
           {[...items.lodgings.map(savedRow), ...items.customLodgings.map(customRow)]}
         </StopSection>
-        <StopSection title={<><MapPin className="h-3.5 w-3.5 text-violet-500" /> <span className="text-violet-700">Activities</span></>}>
+        <StopSection title={<><MapPin className="h-3.5 w-3.5 text-activity" /> <span className="text-activity-ink">Activities</span></>}>
           {[...items.activities.map(savedRow), ...items.customActivities.map(customRow)]}
         </StopSection>
       </>

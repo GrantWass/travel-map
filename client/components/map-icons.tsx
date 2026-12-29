@@ -251,7 +251,7 @@ export function createLodgingIcon(lodging: TripLodging, isActive: boolean, offse
         border:${isActive ? `3px solid ${MARKER_ACTIVE_BORDER_COLOR}` : "none"};
         box-shadow:0 2px 12px ${MARKER_SHADOW};
         "><img src="${imageUrl}" alt="${safeTitle}" ${MARKER_IMG_ATTRS} style="display:block;width:100%;height:100%;object-fit:cover;" /></div>
-        <div style="position:absolute;right:-3px;bottom:-3px;width:20px;height:20px;border-radius:50%;background:#059669;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px ${MARKER_SHADOW};">${stayBadgeSvg()}</div>
+        <div style="position:absolute;right:-3px;bottom:-3px;width:20px;height:20px;border-radius:50%;background:${MARKER_POPUP_BADGE_COLOR};display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px ${MARKER_SHADOW};">${stayBadgeSvg()}</div>
     </div>
     `,
         ...iconPlacement(size, offset),

@@ -80,7 +80,7 @@ function ItineraryEntry({ entry, day, details: { stop, journey } }: { entry: Ent
   return (
     <li className="grid grid-cols-[2rem_minmax(0,1fr)] gap-3">
       <span
-        className={cn("flex h-8 w-8 items-center justify-center rounded-lg", !mode && (isStay ? "bg-emerald-500/10 text-emerald-700" : "bg-primary/10 text-primary"))}
+        className={cn("flex h-8 w-8 items-center justify-center rounded-lg", !mode && (isStay ? "bg-stay/10 text-stay-ink" : "bg-activity/10 text-activity"))}
         style={mode ? { backgroundColor: `${TRAVEL_COLOR}1a`, color: TRAVEL_COLOR } : undefined}
       >
         <Icon className="h-4 w-4" aria-hidden="true" />

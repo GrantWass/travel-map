@@ -136,8 +136,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
     const removeSavedActivityId = useTripMapStore((state) => state.removeSavedActivityId);
     const removeSavedLodgingId = useTripMapStore((state) => state.removeSavedLodgingId);
     const setIsLoadingTripById = useTripMapStore((state) => state.setIsLoadingTripById);
-    const lastViewedPanelType = useTripMapStore((state) => state.lastViewedPanelType);
-    const lastViewedTrip = useTripMapStore((state) => state.lastViewedTrip);
 
     // Frozen panel state: only updates when panels are open, so components stay mounted
     // during the close animation (outer div animates width → 0, content stays visible).
@@ -421,18 +419,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
             searchQuery,
         });
     }, [mapPanels.showSidebar, mapPanels.showSearchPanel, mapPanels.showPlansPanel, mapPanels.showAnyLeftSidebar, selectedTrip, searchQuery]);
-
-    const handleIndicatorMouseEnter = useCallback(() => {
-        if (mapPanels.showAnyLeftSidebar) return;
-
-        if (lastViewedPanelType === "plans") {
-            if (!plansPanelOpen) togglePlansPanel();
-        } else if (lastViewedPanelType === "trip" && lastViewedTrip) {
-            setSelectedTrip(lastViewedTrip);
-        } else {
-            if (!searchPanelOpen) openSearchPanel();
-        }
-    }, [mapPanels.showAnyLeftSidebar, lastViewedPanelType, lastViewedTrip, plansPanelOpen, searchPanelOpen, togglePlansPanel, setSelectedTrip, openSearchPanel]);
 
     const handleContinueToSignup = useCallback(() => {
         const search = new URLSearchParams(window.location.search);
@@ -1054,18 +1040,6 @@ export default function TravelMap({ initialPublicTrips, initialDeferredTripIds }
                         )}
                     </button>
                 </div>
-            </div>
-
-            {/* Panel indicator bar — shown when no panel is open, hover to quick-open */}
-            <div
-                className={cn(
-                    "absolute left-0 top-1/2 z-[999] hidden h-[50vh] w-14 -translate-y-1/2 cursor-pointer items-center justify-start sm:flex",
-                    "transition-opacity duration-300",
-                    mapPanels.showAnyLeftSidebar || mapPanels.showFullScreen ? "pointer-events-none opacity-0" : "opacity-100",
-                )}
-                onMouseEnter={handleIndicatorMouseEnter}
-            >
-                <div className="ml-2.5 h-[50vh] w-1.5 rounded-full bg-foreground/30" />
             </div>
 
             <div className="flex h-full w-full">

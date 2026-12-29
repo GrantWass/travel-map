@@ -89,9 +89,9 @@ export default function ItineraryHours({ days, items, detailsOf, initialDay, onV
             })}
             <span className="sticky left-0 z-10 flex items-center justify-end border-t border-border/60 bg-card pr-2 text-[10px] font-medium text-muted-foreground">Stay</span>
             {days.map((day) => (
-              <div key={`night-${day}`} className="min-h-8 min-w-0 space-y-0.5 border-l border-t border-border/60 bg-emerald-500/[0.04] p-1">
+              <div key={`night-${day}`} className="min-h-8 min-w-0 space-y-0.5 border-l border-t border-border/60 bg-stay/[0.04] p-1">
                 {(stays.get(day) ?? []).map((item) => (
-                  <button key={item.key} type="button" onClick={() => onOpenDay(day)} title={item.title ?? "Stay"} className="block w-full truncate rounded-md bg-emerald-600 px-1.5 py-1 text-left text-[11px] font-medium text-white shadow-sm">{item.title ?? "Stay"}</button>
+                  <button key={item.key} type="button" onClick={() => onOpenDay(day)} title={item.title ?? "Stay"} className="block w-full truncate rounded-md bg-stay px-1.5 py-1 text-left text-[11px] font-medium text-white shadow-sm">{item.title ?? "Stay"}</button>
                 ))}
               </div>
             ))}
@@ -136,7 +136,7 @@ export default function ItineraryHours({ days, items, detailsOf, initialDay, onV
                     type="button"
                     onClick={() => onOpenDay(day)}
                     title={`${title} · ${time}`}
-                    className={cn("absolute z-10 flex flex-col items-stretch justify-start overflow-hidden rounded-md border-l-[3px] px-1.5 py-1 text-left shadow-sm hover:brightness-95", journey ? "text-white" : "border-primary bg-primary/90 text-primary-foreground")}
+                    className={cn("absolute z-10 flex flex-col items-stretch justify-start overflow-hidden rounded-md border-l-[3px] px-1.5 py-1 text-left shadow-sm hover:brightness-95", journey ? "text-white" : "border-activity-ink bg-activity/90 text-white")}
                     style={{ top, height, left: `calc(${(lane / lanes) * 100}% + 2px)`, width: `calc(${100 / lanes}% - 4px)`, ...(journey ? { backgroundColor: TRAVEL_COLOR, borderLeftColor: "rgba(0,0,0,0.25)" } : {}) }}
                   >
                     <span className="flex items-center gap-0.5 text-xs font-semibold leading-tight">

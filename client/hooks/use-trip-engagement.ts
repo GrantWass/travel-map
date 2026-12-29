@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { createTripComment, getTripComments, likeTrip, unlikeTrip } from "@/lib/api-client";
+import { createTripComment, getLikedTripIds, getTripComments, likeTrip, unlikeTrip } from "@/lib/api-client";
 import type { Trip } from "@/lib/api-types";
 import { useTripMapStore } from "@/stores/trip-map-store";
 
@@ -40,6 +40,18 @@ export function useTripEngagement({
     setLikeError(null);
     setIsLikeSubmitting(false);
   }, [selectedTrip?.trip_id]);
+
+  // Remember what this person liked before.
+  useEffect(() => {
+    setLikedTripIds(new Set());
+    if (userId === null) return;
+    let active = true;
+    getLikedTripIds()
+      // Keep a like made while this was loading.
+      .then((ids) => { if (active) setLikedTripIds((current) => new Set([...ids, ...current])); })
+      .catch(() => { /* Hearts start empty; liking twice still counts once. */ });
+    return () => { active = false; };
+  }, [userId]);
 
   // Reads the store when it runs: a slow response must not undo a like or comment made meanwhile.
   const applyTripPatch = useCallback((tripId: number, patch: (trip: Trip) => Partial<Trip>) => {

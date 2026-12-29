@@ -36,19 +36,19 @@ export interface StopCardConfig {
 
 export const LODGING_CARD_CONFIG: StopCardConfig = {
     label: "Stay",
-    fallbackIcon: <BedDouble className="h-5 w-5 text-emerald-600" />,
-    fallbackIconWrapClass: "bg-gradient-to-br from-emerald-100 to-emerald-50",
-    expandedBorderClass: "border-emerald-500/50 border-l-3 border-l-emerald-500 bg-emerald-50 shadow-md",
-    collapsedClass: "border-border border-l-3 border-l-emerald-500 bg-card",
+    fallbackIcon: <BedDouble className="h-5 w-5 text-stay" />,
+    fallbackIconWrapClass: "bg-gradient-to-br from-stay/20 to-stay/10",
+    expandedBorderClass: "border-stay/50 border-l-3 border-l-stay bg-stay/5 shadow-md",
+    collapsedClass: "border-border border-l-3 border-l-stay bg-card",
     addressPillClass: "w-fit max-w-full bg-secondary text-muted-foreground",
 };
 
 export const ACTIVITY_CARD_CONFIG: StopCardConfig = {
     label: "Activity",
-    fallbackIcon: <MapPin className="h-5 w-5 text-violet-600" />,
-    fallbackIconWrapClass: "bg-gradient-to-br from-violet-100 to-violet-50",
-    expandedBorderClass: "border-violet-500/50 border-l-3 border-l-violet-500 bg-violet-50 shadow-md",
-    collapsedClass: "border-border border-l-3 border-l-violet-500 bg-card",
+    fallbackIcon: <MapPin className="h-5 w-5 text-activity" />,
+    fallbackIconWrapClass: "bg-gradient-to-br from-activity/20 to-activity/10",
+    expandedBorderClass: "border-activity/50 border-l-3 border-l-activity bg-activity/5 shadow-md",
+    collapsedClass: "border-border border-l-3 border-l-activity bg-card",
     addressPillClass: "w-fit max-w-full bg-secondary text-muted-foreground",
 };
 

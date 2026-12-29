@@ -1361,30 +1361,47 @@ def create_trip_comment(*, trip_id: int, user_id: int, body: Any) -> dict[str, A
     }
 
 
-def update_trip_like_count(*, trip_id: int, viewer_user_id: int | None, delta: int) -> int:
-    if delta not in (-1, 1):
-        raise TripValidationError("delta must be 1 or -1")
-
-    trip = get_trip(trip_id=trip_id, viewer_user_id=viewer_user_id)
-    if not trip:
+def set_trip_like(*, trip_id: int, user_id: int, liked: bool) -> int:
+    """Like or unlike a trip, once per person, and return its total likes."""
+    if not get_trip(trip_id=trip_id, viewer_user_id=user_id):
         raise TripNotFoundError("trip not found")
 
     with get_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            UPDATE trips
-            SET like_count = GREATEST(COALESCE(like_count, 0) + %s, 0)
-            WHERE trip_id = %s
-            RETURNING like_count
-            """,
-            (delta, trip_id),
-        )
-        updated = cur.fetchone()
+        if liked:
+            cur.execute(
+                "INSERT INTO trip_likes (user_id, trip_id) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING trip_id",
+                (user_id, trip_id),
+            )
+        else:
+            cur.execute(
+                "DELETE FROM trip_likes WHERE user_id = %s AND trip_id = %s RETURNING trip_id",
+                (user_id, trip_id),
+            )
+        if cur.fetchone():
+            cur.execute(
+                """
+                UPDATE trips
+                SET like_count = GREATEST(COALESCE(like_count, 0) + %s, 0)
+                WHERE trip_id = %s
+                RETURNING like_count
+                """,
+                (1 if liked else -1, trip_id),
+            )
+        else:
+            # Already in the requested state: the total stands.
+            cur.execute("SELECT like_count FROM trips WHERE trip_id = %s", (trip_id,))
+        row = cur.fetchone()
 
-    if not updated:
+    if not row:
         raise TripNotFoundError("trip not found")
+    return max(_as_int(row.get("like_count"), default=0), 0)
 
-    return max(_as_int(updated.get("like_count"), default=0), 0)
+
+def list_liked_trip_ids(*, user_id: int) -> list[int]:
+    with get_cursor() as cur:
+        cur.execute("SELECT trip_id FROM trip_likes WHERE user_id = %s", (user_id,))
+        return [int(row["trip_id"]) for row in cur.fetchall()]
+
 
 def get_unread_trip_comment_count_by_trip(*, user_id: int) -> dict[int, int]:
     with get_cursor() as cur:

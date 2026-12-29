@@ -32,8 +32,8 @@ function StopThumb({ src, alt, kind }: { src?: string | null; alt: string; kind:
     }
     const Icon = kind === "activity" ? MapPin : BedDouble;
     const wrapClass = kind === "activity"
-        ? "bg-gradient-to-br from-violet-100 to-violet-50 text-violet-600"
-        : "bg-gradient-to-br from-emerald-100 to-emerald-50 text-emerald-600";
+        ? "bg-gradient-to-br from-activity/20 to-activity/10 text-activity"
+        : "bg-gradient-to-br from-stay/20 to-stay/10 text-stay";
     return (
         <div className={`flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full ${wrapClass}`}>
             <Icon className="h-5 w-5" />
@@ -193,7 +193,7 @@ export default function SharedPlanView({ plan }: { plan: SharedPlan }) {
 
                                 {group.lodgings.length > 0 && (
                                     <div className="flex flex-col gap-3">
-                                        <CategoryHeading icon={<BedDouble className="h-3.5 w-3.5" />} label="Stays" className="text-emerald-600" />
+                                        <CategoryHeading icon={<BedDouble className="h-3.5 w-3.5" />} label="Stays" className="text-stay" />
                                         {group.lodgings.map((item, li) => (
                                             <StopArticle key={`l-${gi}-${li}`} id={`shared-stop-${gi}-lodging-${li}`} title={item.title || ""} address={item.address} addressIcon={<BedDouble className="mt-0.5 h-3 w-3 flex-shrink-0 text-muted-foreground" />} description={item.description} linkUrl={item.link_url} cost={item.cost} thumbnail={item.thumbnail_url} kind="lodging" />
                                         ))}
@@ -202,7 +202,7 @@ export default function SharedPlanView({ plan }: { plan: SharedPlan }) {
 
                                 {group.activities.length > 0 && (
                                     <div className="flex flex-col gap-3">
-                                        <CategoryHeading icon={<MapPin className="h-3.5 w-3.5" />} label="Activities" className="text-violet-600" />
+                                        <CategoryHeading icon={<MapPin className="h-3.5 w-3.5" />} label="Activities" className="text-activity" />
                                         {group.activities.map((item, ai) => (
                                             <StopArticle key={`a-${gi}-${ai}`} id={`shared-stop-${gi}-activity-${ai}`} title={item.title || ""} address={item.address} addressIcon={<MapPin className="mt-0.5 h-3 w-3 flex-shrink-0 text-muted-foreground" />} description={item.description} linkUrl={item.link_url} cost={item.cost} thumbnail={item.thumbnail_url} kind="activity" />
                                         ))}

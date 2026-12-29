@@ -303,7 +303,7 @@ export default function SidebarPanel({
                     {review.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
                             {review.tags.map((tag, idx) => {
-                                const warmClasses = ["bg-primary/8 text-primary border-l-2 border-primary", "bg-coral/8 text-coral border-l-2 border-coral", "bg-amber-100/60 text-amber-700 border-l-2 border-amber-400", "bg-emerald-50 text-emerald-700 border-l-2 border-emerald-400"];
+                                const warmClasses = ["bg-primary/8 text-primary border-l-2 border-primary", "bg-coral/8 text-coral border-l-2 border-coral", "bg-amber-100/60 text-amber-700 border-l-2 border-amber-400", "bg-stay/5 text-stay-ink border-l-2 border-emerald-400"];
                                 return (
                                     <span
                                         key={tag}
@@ -320,8 +320,8 @@ export default function SidebarPanel({
                     <StopSection
                         title={
                             <>
-                                <BedDouble className="h-3.5 w-3.5 text-emerald-500" />
-                                <span className="text-emerald-700">Places Stayed</span>
+                                <BedDouble className="h-3.5 w-3.5 text-stay" />
+                                <span className="text-stay-ink">Places Stayed</span>
                             </>
                         }
                         emptyMessage="No places stayed were added for this trip."
@@ -343,7 +343,7 @@ export default function SidebarPanel({
                     </StopSection>
 
                     {/* Activities */}
-                    <StopSection title={<><MapPin className="h-3.5 w-3.5 text-violet-500" /> <span className="text-violet-700">Activities</span></>} emptyMessage="No activities were added for this trip.">
+                    <StopSection title={<><MapPin className="h-3.5 w-3.5 text-activity" /> <span className="text-activity-ink">Activities</span></>} emptyMessage="No activities were added for this trip.">
                         {review.activities.map((activity) => (
                             <StopItemCard
                                 key={activity.activity_id}

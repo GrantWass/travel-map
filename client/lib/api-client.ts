@@ -342,6 +342,11 @@ export async function createTripComment(tripId: number, body: string): Promise<T
   return data.comment;
 }
 
+export async function getLikedTripIds(): Promise<number[]> {
+  const data = await requestJson<{ trip_ids: number[] }>("/users/me/likes");
+  return data.trip_ids ?? [];
+}
+
 export async function likeTrip(tripId: number): Promise<{ trip_id: number; like_count: number }> {
   return requestJson<{ trip_id: number; like_count: number }>(`/trips/${tripId}/likes`, {
     method: "POST",

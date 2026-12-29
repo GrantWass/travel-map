@@ -23,8 +23,6 @@ interface TripMapStoreState {
     searchPanelOpen: boolean;
     plansPanelOpen: boolean;
     selectedCollection: string | null; // null = plans closed, all-plans sentinel, "" = unsorted, or a named plan
-    lastViewedPanelType: "search" | "trip" | "plans" | null;
-    lastViewedTrip: Trip | null;
     savedActivityIds: number[];
     savedLodgingIds: number[];
     savedItems: SavedPlanItem[];
@@ -147,8 +145,6 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
     searchPanelOpen: false,
     plansPanelOpen: false,
     selectedCollection: null,
-    lastViewedPanelType: null,
-    lastViewedTrip: null,
     savedActivityIds: [],
     savedLodgingIds: [],
     savedItems: [],
@@ -259,7 +255,7 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
     setSelectedTrip: (selectedTrip) =>
         set(
             selectedTrip
-                ? { selectedTrip, lastViewedPanelType: "trip", lastViewedTrip: selectedTrip, selectedCollection: null }
+                ? { selectedTrip, selectedCollection: null }
                 : { selectedTrip },
         ),
     setSelectedActivity: (selectedActivity) =>
@@ -289,7 +285,6 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
             selectedActivity: null,
             selectedLodging: null,
             selectedCollection: null,
-            lastViewedPanelType: "search",
         }),
     closeSearchPanel: () => set({ searchPanelOpen: false, searchQuery: "" }),
     togglePlansPanel: () =>
@@ -308,7 +303,6 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
                 selectedActivity: null,
                 selectedLodging: null,
                 selectedCollection: ALL_PLANS_COLLECTION_SCOPE,
-                lastViewedPanelType: "plans",
             };
         }),
     closePlansPanel: () => set({ plansPanelOpen: false, selectedCollection: null }),
@@ -337,8 +331,6 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
             fullScreenTrip: null,
             selectedActivity: null,
             selectedLodging: null,
-            lastViewedPanelType: "trip",
-            lastViewedTrip: trip,
         }),
     setSavedActivityIds: (savedActivityIds) => set({ savedActivityIds }),
     setSavedLodgingIds: (savedLodgingIds) => set({ savedLodgingIds }),

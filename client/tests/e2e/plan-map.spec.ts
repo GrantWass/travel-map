@@ -97,6 +97,8 @@ test("comments load with the trip, and trips a few meters apart don't overlap", 
   await page.route("http://localhost:5001/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/me") return route.fulfill({ json: { authenticated: true, user } });
+    if (path === "/users/me/likes") return route.fulfill({ json: { trip_ids: [5] } });
+    if (path === "/trips/5/likes") return route.fulfill({ json: { trip_id: 5, like_count: route.request().method() === "DELETE" ? 0 : 1 } });
     if (path === "/trips/5/comments") return route.fulfill({ json: { comments } });
     if (path === "/trips/5") return route.fulfill({ json: { trip: trips[0] } });
     if (path === "/trips/deferred-ids") return route.fulfill({ json: { trip_ids: [] } });
@@ -107,6 +109,12 @@ test("comments load with the trip, and trips a few meters apart don't overlap", 
   await page.goto("/?trip=5");
   await expect(page.getByText("Go early")).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+  // A like from an earlier visit is remembered, so the next click takes it back.
+  const unliked = page.waitForRequest((request) => request.url().endsWith("/trips/5/likes") && request.method() === "DELETE");
+  await expect(page.locator("svg.lucide-heart.fill-current")).toBeVisible();
+  await page.locator("button", { has: page.locator("svg.lucide-heart") }).click();
+  await unliked;
+  await expect(page.locator("svg.lucide-heart.fill-current")).toHaveCount(0);
   // Coming back to the tab picks up what is new.
   comments = [{ ...comments[0], comment_id: 2, body: "Bring a jacket" }, ...comments];
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));

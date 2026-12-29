@@ -55,6 +55,11 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
+  /* Same as the map pins (components/map-icons.tsx). The -ink shades are for small text. */
+  --color-stay: #d97706;
+  --color-stay-ink: #92400e;
+  --color-activity: #dc3b26;
+  --color-activity-ink: #a32616;
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
