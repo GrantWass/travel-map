@@ -243,3 +243,33 @@ export function hourScale(folded: HourRun[], hourHeight: number, foldHeight: num
     },
   };
 }
+
+/** Moves an item's start and keeps its length, so the end can never fall before it. */
+export function withStart<T extends ItineraryDraftLike>(item: T, fields: { dayDate?: string | null; startTime?: string | null }): T {
+  const next = { ...item, ...fields };
+  if (item.scheduleType !== "time" || !next.dayDate) return { ...next, endDayDate: next.dayDate };
+  if (!item.dayDate || !item.startTime || !item.endTime || !next.startTime) return withValidEnd(next);
+  const end = fromAbsolute(absoluteStart(next) + absoluteEnd(item) - absoluteStart(item));
+  return { ...next, endDayDate: end.day, endTime: end.time };
+}
+
+/**
+ * Sets an item's end. A time on its own means the next time the clock shows it:
+ * a 20:00 bus that ends at 06:00 arrives the following day.
+ */
+export function withEnd<T extends ItineraryDraftLike>(item: T, fields: { endDayDate?: string | null; endTime?: string | null }): T {
+  const next = { ...item, ...fields };
+  const withinADay = absoluteEnd(item) - absoluteStart(item) <= 1440;
+  return withValidEnd(fields.endDayDate === undefined && withinADay ? { ...next, endDayDate: item.dayDate } : next);
+}
+
+/** The server refuses a whole itinerary over one item that ends before it starts. */
+export function withValidEnd<T extends ItineraryDraftLike>(item: T): T {
+  if (item.scheduleType !== "time" || !item.dayDate || !item.startTime || !item.endTime) return item;
+  const endDayDate = item.endDayDate ?? item.dayDate;
+  const start = absoluteStart(item);
+  const end = dayNumber(endDayDate) * 1440 + toMinutes(item.endTime, 0);
+  if (end > start) return { ...item, endDayDate };
+  const sameDay = toMinutes(item.endTime, 0) > toMinutes(item.startTime, 0);
+  return { ...item, endDayDate: fromAbsolute((dayNumber(item.dayDate) + (sameDay ? 0 : 1)) * 1440).day };
+}

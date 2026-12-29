@@ -19,7 +19,7 @@ require.extensions['.ts'] = (mod, filename) => mod._compile(ts.transpileModule(f
 }).outputText, filename);
 
 const { linkSiteName, parseBookingLink, describeParsedLink } = require('../../lib/booking-link.ts');
-const { placeDatedTravel, layoutLanes, findConflicts, quietOvernightHours, hourScale } = require('../../lib/itinerary-layout.ts');
+const { placeDatedTravel, layoutLanes, findConflicts, quietOvernightHours, hourScale, withStart, withEnd, withValidEnd } = require('../../lib/itinerary-layout.ts');
 
 test('links are labelled by site', () => {
   assert.equal(linkSiteName('https://www.google.com/travel/flights?q=x'), 'Google Flights');
@@ -118,4 +118,18 @@ test('the hour scale squeezes folded hours and maps back exactly', () => {
   assert.equal(scale.toY(7 * 60), 68);
   assert.equal(scale.height, 28 + 18 * 40);
   for (const minute of [0, 90, 360, 555, 1439]) assert.ok(Math.abs(scale.toMinute(scale.toY(minute)) - minute) < 0.001);
+});
+
+test('edited times always end after they start', () => {
+  const bus = { key: 'a', dayDate: '2027-05-14', sourceType: null, sourceId: null, title: 'Bus', scheduleType: 'time', startTime: '20:00', endTime: '21:00', endDayDate: '2027-05-14' };
+  const overnight = withEnd(bus, { endTime: '06:00' });
+  assert.equal(overnight.endDayDate, '2027-05-15');
+  // Passing through 01:00 while typing 23:00 must not leave it a day longer.
+  assert.equal(withEnd(withEnd(bus, { endTime: '01:00' }), { endTime: '23:00' }).endDayDate, '2027-05-14');
+  const later = withStart(overnight, { startTime: '22:00' });
+  assert.deepEqual([later.endDayDate, later.endTime], ['2027-05-15', '08:00']);
+  assert.equal(withStart(overnight, { dayDate: '2027-05-20' }).endDayDate, '2027-05-21');
+  const longFerry = { ...bus, endDayDate: '2027-05-16' };
+  assert.equal(withEnd(longFerry, { endTime: '09:00' }).endDayDate, '2027-05-16');
+  assert.equal(withValidEnd({ ...bus, startTime: '23:30', endTime: '00:30' }).endDayDate, '2027-05-15');
 });

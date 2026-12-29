@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   BedDouble,
   CalendarDays,
+  Check,
   ChevronDown,
   AlertTriangle,
   Loader2,
@@ -29,7 +30,7 @@ import { JOURNEY_ICONS } from "@/components/journey-form";
 import { TRAVEL_COLOR, journeyModeMeta } from "@/lib/journeys";
 import TripDayWindow from "@/components/trip-day-window";
 import { MAX_TRIP_DAYS, addDays, daysInclusive, formatShortDay, isoDay, listDays, parseIsoDay } from "@/lib/calendar-days";
-import { findConflicts, hourScale, layoutLanes, placeDatedTravel, quietOvernightHours, travelLegs } from "@/lib/itinerary-layout";
+import { findConflicts, hourScale, layoutLanes, placeDatedTravel, quietOvernightHours, travelLegs, withEnd, withStart, withValidEnd } from "@/lib/itinerary-layout";
 
 export interface PlanItinerarySource {
   sourceType: PlanItinerarySourceType;
@@ -152,12 +153,38 @@ function sourceKey(type: PlanItinerarySourceType | null, id: number | null) {
   return type && id ? `${type}-${id}` : null;
 }
 
+const AUTOSAVE_DELAY = 700;
+
+function toSavedItem(draft: Draft) {
+  const item = withValidEnd(draft);
+  return {
+    day_date: item.dayDate,
+    source_type: item.sourceType,
+    source_id: item.sourceId,
+    title: item.title,
+    schedule_type: item.scheduleType,
+    start_time: item.startTime,
+    end_time: item.endTime,
+    end_day_date: item.endDayDate,
+  };
+}
+
+/** Everything that gets saved, comparable. Keys are left out: they only exist on screen. */
+function stateOf(drafts: Draft[], start: string | null, end: string | null) {
+  return JSON.stringify([drafts.map(toSavedItem), start, end]);
+}
+
+function validTripDates(start: string, end: string) {
+  return Boolean(start && end && end >= start && daysInclusive(start, end) <= MAX_TRIP_DAYS);
+}
+
 export default function PlanItinerary({ collectionName, sharedCollectionId, sources, defaultStartDate, defaultEndDate }: PlanItineraryProps) {
   const firstDay = defaultStartDate ?? isoDay(new Date());
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [savedDrafts, setSavedDrafts] = useState<Draft[]>([]);
+  /** What the server holds, as `stateOf` writes it. Null until loaded: nothing saves before then. */
+  const [savedState, setSavedState] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(firstDay);
   const [selectedTime, setSelectedTime] = useState("09:00");
   const [selectedDraftKey, setSelectedDraftKey] = useState<string | null>(null);
@@ -166,8 +193,6 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   const [error, setError] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(firstDay);
   const [endDate, setEndDate] = useState(defaultEndDate ?? isoDay(addDays(new Date(`${firstDay}T00:00:00`), 6)));
-  const [savedStartDate, setSavedStartDate] = useState(startDate);
-  const [savedEndDate, setSavedEndDate] = useState(endDate);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [firstVisibleDay, setFirstVisibleDay] = useState(0);
@@ -184,24 +209,36 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   const dragMoved = useRef(false);
   const loadedCollection = useRef<string | null>(null);
   const revision = useRef<string | undefined>(undefined);
-  const hasConflict = useRef(false);
-  const hasUnsavedChanges = useRef(false);
+  const [hasConflict, setHasConflict] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const saveInFlight = useRef(false);
+  /** Closing: save whatever is left without waiting for a pause in editing. */
+  const closing = useRef(false);
+  const failedState = useRef<string | null>(null);
   const temporaryId = useRef(0);
+  const latest = useRef({ drafts, startDate, endDate, savedState, isDirty: false, hasConflict });
+  const saveLatestRef = useRef<() => Promise<void>>(async () => {});
   const closePanel = useCallback(() => {
-    if (hasConflict.current || !hasUnsavedChanges.current) loadedCollection.current = null;
+    closing.current = true;
+    void saveLatestRef.current();
+    if (!latest.current.isDirty || latest.current.hasConflict) loadedCollection.current = null;
     setOpen(false);
   }, []);
   const dialogRef = useDialogAccessibility(open, closePanel);
 
   useEffect(() => {
-    if (!open || loadedCollection.current === collectionName) return;
+    if (!open) return;
+    closing.current = false;
+    if (loadedCollection.current === collectionName) return;
     loadedCollection.current = collectionName;
+    setSavedState(null);
     setLoading(true);
     setError(null);
     getPlanItinerary(collectionName, sharedCollectionId)
       .then((itinerary) => {
         revision.current = itinerary.revision;
-        hasConflict.current = false;
+        setHasConflict(false);
+        failedState.current = null;
         const mapped = itinerary.items.map((item) => ({
           key: `db-${item.plan_itinerary_item_id}`,
           dayDate: item.day_date,
@@ -228,15 +265,11 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
         if (lastScheduledDay && lastScheduledDay > nextEnd) nextEnd = lastScheduledDay;
         setStartDate(nextStart);
         setEndDate(nextEnd);
-        setSavedStartDate(nextStart);
-        setSavedEndDate(nextEnd);
         setDrafts(reconciled);
-        setSavedDrafts(reconciled);
-        if (placement.placed.length > 0 || nextStart !== itinerary.start_date || nextEnd !== itinerary.end_date) {
-          if (placement.placed.length > 0) {
-            setNotice(`Placed ${placement.placed.length === 1 ? placement.placed[0] : `${placement.placed.length} travel items`} on ${placement.placed.length === 1 ? "its" : "their"} booked dates.`);
-          }
-          void persist(reconciled, nextStart, nextEnd, true);
+        // Compared with what the server has, so anything placed above saves itself.
+        setSavedState(stateOf(mapped, itinerary.start_date, itinerary.end_date));
+        if (placement.placed.length > 0) {
+          setNotice(`Placed ${placement.placed.length === 1 ? placement.placed[0] : `${placement.placed.length} travel items`} on ${placement.placed.length === 1 ? "its" : "their"} booked dates.`);
         }
         // Mid-trip, today is the day you want; before it, start at the beginning.
         const today = isoDay(new Date());
@@ -247,9 +280,9 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
         setError("Could not load this itinerary.");
       })
       .finally(() => setLoading(false));
-    // persist/nextKey are stable in behaviour; re-running on their identity would reload on every render.
+    // nextKey is stable in behaviour; re-running on its identity would reload on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collectionName, sharedCollectionId, open, defaultStartDate, defaultEndDate]);
+  }, [collectionName, sharedCollectionId, open, loadAttempt, defaultStartDate, defaultEndDate]);
 
   // Travel added or re-dated after the first load: place it too. Without this a
   // newly dated ferry is neither on the calendar nor in the add list.
@@ -258,7 +291,8 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     .map((source) => `${source.sourceId}:${source.defaultDate}:${source.defaultTime ?? ""}:${source.returnDate ?? ""}`)
     .join("|");
   useEffect(() => {
-    if (!open || loading || loadedCollection.current !== collectionName) return;
+    // Before the saved itinerary arrives the calendar is empty, and everything would look unplaced.
+    if (!open || loading || savedState === null || loadedCollection.current !== collectionName) return;
     const placement = placeDatedTravel<Draft>(drafts, sourcesRef.current, (fields) => ({ key: nextKey(), ...fields } as Draft));
     if (placement.placed.length === 0) return;
     const days = placement.drafts.flatMap((item) => [item.dayDate, item.endDayDate]).filter((day): day is string => Boolean(day)).sort();
@@ -267,7 +301,6 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     setDrafts(placement.drafts);
     if (nextStart !== startDate || nextEnd !== endDate) updateTripDates(nextStart, nextEnd);
     setNotice(`Placed ${placement.placed.length === 1 ? placement.placed[0] : `${placement.placed.length} travel items`} on ${placement.placed.length === 1 ? "its" : "their"} booked dates.`);
-    if (!isDirty) void persist(placement.drafts, nextStart, nextEnd, true);
     // Runs when dated travel changes (or the panel opens), not on every draft edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, loading, datedTravelSignature]);
@@ -331,9 +364,35 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     return days;
   }, [drafts]);
   const scheduledCount = drafts.filter((item) => item.dayDate).length;
-  const isDirty = JSON.stringify(drafts) !== JSON.stringify(savedDrafts)
-    || startDate !== savedStartDate || endDate !== savedEndDate;
-  hasUnsavedChanges.current = isDirty;
+  const currentState = stateOf(drafts, startDate, endDate);
+  const isDirty = savedState !== null && currentState !== savedState;
+  latest.current = { drafts, startDate, endDate, savedState, isDirty, hasConflict };
+  saveLatestRef.current = saveLatest;
+
+  // Every edit saves itself after a short pause; a failed save waits for the next edit or Retry.
+  useEffect(() => {
+    if (!isDirty || saving || draggingKey || hasConflict || failedState.current === currentState || !validTripDates(startDate, endDate)) return;
+    const timer = window.setTimeout(() => void saveLatestRef.current(), AUTOSAVE_DELAY);
+    return () => window.clearTimeout(timer);
+  }, [currentState, isDirty, saving, draggingKey, hasConflict, startDate, endDate]);
+
+  // Leaving within that pause must not lose the edit.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") void saveLatestRef.current(); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      closing.current = true;
+      void saveLatestRef.current();
+    };
+  }, []);
+  useEffect(() => {
+    if (!isDirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [isDirty]);
+
   const tripLength = startDate && endDate && endDate >= startDate ? daysInclusive(startDate, endDate) : 0;
   // Only the trip's own days, on one continuous timeline.
   const tripDays = useMemo(() => listDays(startDate, endDate), [endDate, startDate]);
@@ -425,8 +484,8 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     setTrayOpen(true);
   }
 
-  function updateDraft(key: string, fields: Partial<Draft>) {
-    setDrafts((current) => current.map((item) => item.key === key ? { ...item, ...fields } : item));
+  function updateDraft(key: string, change: (item: Draft) => Draft) {
+    setDrafts((current) => current.map((item) => item.key === key ? change(item) : item));
   }
 
   function nextKey() {
@@ -435,7 +494,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   }
 
   function addSource(source: PlanItinerarySource) {
-    setDrafts((current) => [...current, {
+    setDrafts((current) => [...current, withValidEnd<Draft>({
       key: nextKey(),
       dayDate: selectedDay,
       sourceType: source.sourceType,
@@ -447,7 +506,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
         timeToMinutes(source.defaultTime ?? selectedTime) + (source.defaultDurationMinutes ?? 60),
       ) : null,
       endDayDate: source.scheduleType === "time" ? selectedDay : null,
-    }]);
+    })]);
     // Move on to the next free slot so adding several in a row doesn't stack them.
     if (source.scheduleType === "time" && !source.defaultTime) {
       setSelectedTime(minutesToTime(timeToMinutes(selectedTime) + (source.defaultDurationMinutes ?? 60)));
@@ -457,69 +516,54 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   function addFreeform() {
     const title = newTitle.trim();
     if (!title) return;
-    setDrafts((current) => [...current, {
+    setDrafts((current) => [...current, withValidEnd<Draft>({
       key: nextKey(), dayDate: selectedDay, sourceType: null, sourceId: null, title,
       scheduleType: "time", startTime: selectedTime,
       endTime: minutesToTime(timeToMinutes(selectedTime) + 60),
       endDayDate: selectedDay,
-    }]);
+    })]);
     setNewTitle("");
     setSelectedTime(minutesToTime(timeToMinutes(selectedTime) + 60));
   }
 
-  function save() {
-    if (!startDate || !endDate || endDate < startDate) {
-      setDateError("Choose an end date on or after the start date.");
-      return;
-    }
-    setDateError(null);
-    return persist(drafts, startDate, endDate, false);
-  }
-
-  /** Saves the itinerary. Quiet saves (auto-placed travel) don't block or nag. */
-  async function persist(items: Draft[], start: string, end: string, quiet: boolean) {
-    if (!quiet) setSaving(true);
-    setError(null);
+  /** Saves what is on screen. One save at a time, so a save can't conflict with the one before it. */
+  async function saveLatest() {
+    if (saveInFlight.current || !latest.current.isDirty) return;
+    saveInFlight.current = true;
+    setSaving(true);
     try {
-      const itinerary = await savePlanItinerary(collectionName, items.map((item) => ({
-        day_date: item.dayDate,
-        source_type: item.sourceType,
-        source_id: item.sourceId,
-        title: item.title,
-        schedule_type: item.scheduleType,
-        start_time: item.startTime,
-        end_time: item.endTime,
-        end_day_date: item.endDayDate,
-      })), start, end, sharedCollectionId, revision.current);
-      revision.current = itinerary.revision;
-      const mapped = itinerary.items.map((item) => ({
-        key: `db-${item.plan_itinerary_item_id}`,
-        dayDate: item.day_date,
-        sourceType: item.source_type,
-        sourceId: item.source_id,
-        title: item.title,
-        scheduleType: item.schedule_type,
-        startTime: item.start_time?.slice(0, 5) ?? null,
-        endTime: item.end_time?.slice(0, 5) ?? null,
-        endDayDate: item.end_day_date ?? item.day_date,
-      }));
-      // A quiet save must not clobber edits the user made while it was in flight.
-      setDrafts((current) => (!quiet || JSON.stringify(current) === JSON.stringify(items) ? mapped : current));
-      setSavedDrafts(mapped);
-      setSavedStartDate(itinerary.start_date ?? start);
-      setSavedEndDate(itinerary.end_date ?? end);
-    } catch (saveError) {
-      if (saveError instanceof ApiError && saveError.status === 409) {
-        hasConflict.current = true;
-        setError(saveError.message);
-        return;
-      }
-      setError(quiet
-        ? "Your travel is placed on its dates, but it isn't saved yet. Press Save to keep it."
-        : saveError instanceof Error ? saveError.message : "Could not save this itinerary.");
+      let saved = latest.current.savedState;
+      do {
+        const { drafts: items, startDate: start, endDate: end, hasConflict: conflicted } = latest.current;
+        const state = stateOf(items, start, end);
+        if (saved === null || conflicted || state === saved || !validTripDates(start, end)) break;
+        try {
+          const itinerary = await savePlanItinerary(collectionName, items.map(toSavedItem), start, end, sharedCollectionId, revision.current);
+          revision.current = itinerary.revision;
+          failedState.current = null;
+          saved = state;
+          setSavedState(state);
+          setError(null);
+        } catch (saveError) {
+          failedState.current = state;
+          if (saveError instanceof ApiError && saveError.status === 409) {
+            setHasConflict(true);
+            setError("This itinerary was changed somewhere else, so your last edit wasn't saved.");
+          } else {
+            setError(`Your latest changes aren't saved. ${saveError instanceof ApiError ? saveError.message : "Check your connection."}`);
+          }
+          break;
+        }
+      } while (closing.current);
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
+  }
+
+  function loadLatest() {
+    loadedCollection.current = null;
+    setLoadAttempt((attempt) => attempt + 1);
   }
 
   function updateTripDates(nextStart: string, nextEnd: string) {
@@ -664,7 +708,11 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          // Someone else may have edited it since; unsaved edits stay.
+          if (!latest.current.isDirty && !saveInFlight.current) loadedCollection.current = null;
+          setOpen(true);
+        }}
         className="flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-sm shadow-primary/20 transition-all hover:bg-primary/90 hover:shadow-md"
         aria-label={`Open itinerary for ${collectionName}`}
       >
@@ -684,7 +732,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
               <button type="button" onClick={closePanel} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Close itinerary panel"><ArrowLeft className="h-4.5 w-4.5" /></button>
               <div className="min-w-0 flex-1 sm:max-w-xs sm:flex-initial">
                 <h2 className="truncate text-sm font-semibold text-foreground">{collectionName}</h2>
-                <p className="truncate text-xs text-muted-foreground">{tripLength > 0 && `${tripLength} ${tripLength === 1 ? "day" : "days"} · `}{isDirty ? "Unsaved changes" : `${scheduledCount} scheduled`}</p>
+                <p className="truncate text-xs text-muted-foreground">{tripLength > 0 && `${tripLength} ${tripLength === 1 ? "day" : "days"} · `}{`${scheduledCount} scheduled`}</p>
               </div>
               <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
                 <input type="date" aria-label="Itinerary start date" value={startDate} onChange={(event) => updateTripDates(event.target.value, endDate)} className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:flex-none" />
@@ -692,12 +740,18 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                 <input type="date" aria-label="Itinerary end date" value={endDate} min={startDate} onChange={(event) => updateTripDates(startDate, event.target.value)} className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:flex-none" />
               </div>
               <div className="ml-auto flex flex-shrink-0 items-center gap-1">
-                {isDirty && <button type="button" onClick={() => { setDrafts(savedDrafts); setSelectedDraftKey(null); updateTripDates(savedStartDate, savedEndDate); }} className="rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground">Reset</button>}
-                <button type="button" onClick={() => void save()} disabled={saving || !isDirty || Boolean(dateError)} aria-label="Save itinerary" className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-sm disabled:opacity-40">{saving && <Loader2 className="h-3 w-3 animate-spin" />}Save</button>
+                <p role="status" className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
+                  {savedState === null ? null : saving ? <><Loader2 className="h-3 w-3 animate-spin" />Saving…</> : error || dateError ? "Not saved" : isDirty ? "Saving…" : <><Check className="h-3 w-3" />Saved</>}
+                </p>
               </div>
             </header>
 
-            {(error || dateError) && <p role="alert" className="flex-shrink-0 bg-destructive/10 px-4 py-2 text-xs text-destructive">{error || dateError}</p>}
+            {(error || dateError) && <div role="alert" className="flex flex-shrink-0 items-center gap-3 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+              <span className="min-w-0 flex-1">{error || dateError}</span>
+              {error && (savedState === null || hasConflict
+                ? <button type="button" onClick={loadLatest} className="flex-shrink-0 font-semibold underline underline-offset-2">{hasConflict ? "Load latest" : "Try again"}</button>
+                : <button type="button" disabled={saving} onClick={() => void saveLatest()} className="flex-shrink-0 font-semibold underline underline-offset-2">Retry</button>)}
+            </div>}
             {outsideCount > 0 && !loading && <p className="flex flex-shrink-0 items-center gap-2 border-b border-border/60 px-4 py-1.5 text-xs text-muted-foreground">{outsideCount} {outsideCount === 1 ? "item falls" : "items fall"} outside these dates.<button type="button" onClick={() => updateTripDates(outsideDays[0] < startDate ? outsideDays[0] : startDate, outsideDays[outsideDays.length - 1] > endDate ? outsideDays[outsideDays.length - 1] : endDate)} className="font-semibold text-primary hover:underline">Extend dates</button></p>}
 
             {loading ? (
@@ -833,15 +887,15 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
                           <div className="flex flex-col gap-1">
                             <span className="text-[11px] text-muted-foreground">{selectedDraft.scheduleType === "night" ? "Night of" : "Starts"}</span>
                             <div className="flex gap-2">
-                              <input type="date" min={startDate} max={endDate} disabled={Boolean(pin)} value={selectedDraft.dayDate ?? ""} onChange={(event) => { const day = event.target.value || null; updateDraft(key, { dayDate: day, endDayDate: day && selectedDraft.endDayDate && selectedDraft.endDayDate >= day ? selectedDraft.endDayDate : day }); }} aria-label="Activity start date" className={field} />
-                              {selectedDraft.scheduleType === "time" && <input type="time" step={900} disabled={pin?.time} value={selectedDraft.startTime ?? ""} onChange={(event) => updateDraft(key, { startTime: event.target.value || null })} aria-label="Activity start time" className={field} />}
+                              <input type="date" min={startDate} max={endDate} disabled={Boolean(pin)} value={selectedDraft.dayDate ?? ""} onChange={(event) => { updateDraft(key, (item) => withStart(item, { dayDate: event.target.value || null })); }} aria-label="Activity start date" className={field} />
+                              {selectedDraft.scheduleType === "time" && <input type="time" step={900} disabled={pin?.time} value={selectedDraft.startTime ?? ""} onChange={(event) => updateDraft(key, (item) => withStart(item, { startTime: event.target.value || null }))} aria-label="Activity start time" className={field} />}
                             </div>
                           </div>
                           {selectedDraft.scheduleType === "time" && <div className="flex flex-col gap-1">
                             <span className="text-[11px] text-muted-foreground">Ends</span>
                             <div className="flex gap-2">
-                              <input type="date" min={selectedDraft.dayDate ?? startDate} max={endDate} value={selectedDraft.endDayDate ?? selectedDraft.dayDate ?? ""} onChange={(event) => updateDraft(key, { endDayDate: event.target.value || null })} aria-label="Activity end date" className={field} />
-                              <input type="time" step={900} value={selectedDraft.endTime ?? ""} onChange={(event) => updateDraft(key, { endTime: event.target.value || null })} aria-label="Activity end time" className={field} />
+                              <input type="date" min={selectedDraft.dayDate ?? startDate} max={endDate} value={selectedDraft.endDayDate ?? selectedDraft.dayDate ?? ""} onChange={(event) => updateDraft(key, (item) => withEnd(item, { endDayDate: event.target.value || null }))} aria-label="Activity end date" className={field} />
+                              <input type="time" step={900} value={selectedDraft.endTime ?? ""} onChange={(event) => updateDraft(key, (item) => withEnd(item, { endTime: event.target.value || null }))} aria-label="Activity end time" className={field} />
                             </div>
                           </div>}
                           {pin && <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Pin className="h-3 w-3 flex-shrink-0" />Booked. Edit the travel in your plan to change {pin.time ? "when it leaves" : "its day"}.</p>}

@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
-type Item = { day_date: string; title: string; start_time: string | null };
+type Item = { day_date: string; title: string; start_time: string | null; end_time?: string | null; end_day_date?: string | null };
 
-async function openItinerary(page: Page, start: string, end: string) {
+async function openItinerary(page: Page, start: string, end: string, travel?: { journeys: unknown[]; items: unknown[] }) {
   const user = { user_id: 1, name: "Test Traveler", verified: true, completed_onboarding_tours: ["welcome", "map", "explore", "owner-filter", "plans", "profile", "friends", "add-trip"] };
   const place = { latitude: 13.74, longitude: 100.49, collection_name: "Thailand" };
   const plans = {
-    saved_activity_ids: [], saved_lodging_ids: [], saved_items: [], journeys: [], collections: ["Thailand"],
+    saved_activity_ids: [], saved_lodging_ids: [], saved_items: [], journeys: travel?.journeys ?? [], collections: ["Thailand"],
     custom_items: [
       { ...place, custom_item_id: 1, title: "Wat Pho", address: "Bangkok, Thailand", item_type: "activity" },
       { ...place, custom_item_id: 2, title: "Riverside Hotel", address: "Bangkok, Thailand", item_type: "lodging" },
@@ -14,18 +14,19 @@ async function openItinerary(page: Page, start: string, end: string) {
     ],
   };
   const timed = (id: number, day: string, title: string, from: string, to: string) => ({ plan_itinerary_item_id: id, position: id, day_date: day, end_day_date: day, title, source_type: null, source_id: null, schedule_type: "time", start_time: from, end_time: to });
-  let items: unknown[] = [
+  let items: unknown[] = travel?.items ?? [
     timed(1, start, "Lunch by the river", "12:00", "13:30"),
     timed(2, start, "Cooking class", "15:00", "18:00"),
     { plan_itinerary_item_id: 3, position: 3, day_date: start, end_day_date: null, title: "Riverside Hotel", source_type: "custom", source_id: 2, schedule_type: "night", start_time: null, end_time: null },
   ];
-  const saved: { items: Item[] } = { items: [] };
+  const saved: { items: Item[]; fail?: boolean } = { items: [] };
   await page.addInitScript((cached) => window.localStorage.setItem("travel-map.session-user.v1", JSON.stringify(cached)), user);
   await page.route("http://localhost:5001/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/me") return route.fulfill({ json: { authenticated: true, user } });
     if (url.pathname === "/users/me/plans/collections/Thailand/itinerary") {
       if (route.request().method() === "PUT") {
+        if (saved.fail) return route.fulfill({ status: 500, json: { error: "Something went wrong." } });
         saved.items = route.request().postDataJSON().items;
         items = saved.items.map((item, index) => ({ plan_itinerary_item_id: index + 1, position: index, ...item }));
       }
@@ -84,7 +85,6 @@ test("a window slides along a long trip", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(day.getByText("Boat trip")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("slid.png") });
-  await page.getByRole("button", { name: "Save itinerary" }).click();
   await expect.poll(() => saved.items.map((item) => item.day_date + item.title)).toContain("2027-03-10Boat trip");
 
   // Pressing the far end of the strip goes there.
@@ -128,4 +128,59 @@ test("quiet overnight hours fold away and open when something lands in them", as
   await page.getByLabel("Activity start time").fill("04:30");
   await expect(page.getByRole("button", { name: "Show quiet hours 12a–4a" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("night-used.png") });
+});
+
+test("edited times save themselves and survive a refresh", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith("desktop"), "One browser is sufficient");
+  const saved = await openItinerary(page, "2027-03-02", "2027-03-05");
+  const lunch = () => saved.items.find((item) => item.title === "Lunch by the river");
+  const reopen = async () => {
+    await page.reload();
+    await page.getByRole("button", { name: "Open plans" }).click();
+    await page.getByTitle('Open "Thailand"').click();
+    await page.getByRole("button", { name: "Open itinerary for Thailand" }).click();
+    await page.locator("[data-itinerary-day]").getByRole("button", { name: /Lunch by the river/ }).first().click();
+  };
+  await page.locator("[data-itinerary-day]").getByRole("button", { name: /Lunch by the river/ }).first().click();
+
+  // Moving the start keeps the length.
+  await page.getByLabel("Activity start time").fill("20:00");
+  await expect(page.getByLabel("Activity end time")).toHaveValue("21:30");
+  // An end earlier on the clock is the next morning, and the editor stays open while it saves.
+  await page.getByLabel("Activity end time").fill("06:15");
+  await expect.poll(lunch).toMatchObject({ start_time: "20:00", end_time: "06:15", end_day_date: "2027-03-03" });
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Activity end date")).toHaveValue("2027-03-03");
+  await reopen();
+  await expect(page.getByLabel("Activity start time")).toHaveValue("20:00");
+  await expect(page.getByLabel("Activity end time")).toHaveValue("06:15");
+
+  // Closing straight after an edit still saves it.
+  await page.getByLabel("Activity start time").fill("19:00");
+  await page.getByRole("button", { name: "Close itinerary panel" }).click();
+  await expect.poll(lunch).toMatchObject({ start_time: "19:00" });
+
+  // A failed save says so, keeps the edit, and can be retried.
+  await reopen();
+  saved.fail = true;
+  await page.getByLabel("Activity start time").fill("18:00");
+  await expect(page.getByRole("alert").filter({ hasText: "aren't saved" })).toBeVisible();
+  await expect(page.getByLabel("Activity start time")).toHaveValue("18:00");
+  saved.fail = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(lunch).toMatchObject({ start_time: "18:00" });
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+});
+
+test("opening an itinerary keeps the times saved for booked travel", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith("desktop"), "One browser is sufficient");
+  const saved = await openItinerary(page, "2027-03-02", "2027-03-05", {
+    journeys: [{ journey_id: 7, collection_name: "Thailand", mode: "bus", origin_label: "Bangkok", destination_label: "Chiang Mai", depart_date: "2027-03-03", depart_time: "13:00", outbound_legs: [], return_legs: [], travelers: [] }],
+    items: [{ plan_itinerary_item_id: 1, position: 0, day_date: "2027-03-03", end_day_date: "2027-03-03", title: "Bangkok → Chiang Mai", source_type: "journey", source_id: 7, schedule_type: "time", start_time: "13:00", end_time: "19:30" }],
+  });
+  await page.locator("[data-itinerary-day]").getByRole("button", { name: /Bangkok → Chiang Mai/ }).first().click();
+  await expect(page.getByLabel("Activity end time")).toHaveValue("19:30");
+  await page.waitForTimeout(1500);
+  await expect(page.getByText(/Placed Bangkok/)).toHaveCount(0);
+  expect(saved.items).toEqual([]); // nothing was written just by looking
 });

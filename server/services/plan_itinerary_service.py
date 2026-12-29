@@ -238,17 +238,17 @@ def replace_plan_itinerary(
             "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
             (user_id, collection_name),
         )
-        if expected_revision is not None:
-            cur.execute(
-                """
-                SELECT EXTRACT(EPOCH FROM updated_at)::text AS revision
-                FROM plan_itinerary_settings WHERE owner_user_id = %s AND collection_name = %s
-                """,
-                (user_id, collection_name),
-            )
-            current_revision = (cur.fetchone() or {}).get("revision", "")
-            if expected_revision != current_revision:
-                raise ItineraryConflictError("The itinerary changed. Reopen it to load the latest version.")
+        cur.execute(
+            """
+            SELECT EXTRACT(EPOCH FROM updated_at)::text AS revision
+            FROM plan_itinerary_settings WHERE owner_user_id = %s AND collection_name = %s
+            """,
+            (user_id, collection_name),
+        )
+        current_revision = (cur.fetchone() or {}).get("revision", "")
+        # A save that names no revision never saw what is stored, so it may not replace it.
+        if (expected_revision or "") != current_revision:
+            raise ItineraryConflictError("The itinerary changed. Reopen it to load the latest version.")
         cur.execute(
             """
             INSERT INTO plan_itinerary_settings

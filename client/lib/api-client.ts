@@ -858,9 +858,11 @@ export async function savePlanItinerary(
   sharedCollectionId?: number,
   revision?: string,
 ): Promise<PlanItinerary> {
+  const body = JSON.stringify({ items, start_date: startDate, end_date: endDate, revision });
   return requestJson<PlanItinerary>(
     planPath(`/collections/${encodeURIComponent(collectionName)}/itinerary`, sharedCollectionId),
-    { method: "PUT", body: JSON.stringify({ items, start_date: startDate, end_date: endDate, revision }) },
+    // Finishes even if the page is closed meanwhile; browsers only allow that for small bodies.
+    { method: "PUT", body, keepalive: body.length < 15_000 },
   );
 }
 
