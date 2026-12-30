@@ -6,20 +6,14 @@ from datetime import date
 from typing import Any
 
 from db import get_cursor
-from services.plan_journeys_service import ensure_journeys_schema, list_journeys
+from services.plan_itinerary_service import load_itineraries
+from services.plan_journeys_service import list_journeys
+from services.saved_stops_service import load_saved_stops_by_id
+from services.values import as_float
 
 
 class PlanNotFoundError(LookupError):
     pass
-
-
-def _as_optional_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_item_type(value: Any) -> str:
@@ -29,32 +23,38 @@ def _parse_item_type(value: Any) -> str:
     return item_type
 
 
+def _load_saved_items(cur, user_id: int) -> list[dict[str, Any]]:
+    """Saved stops and plan anchors, newest first."""
+    cur.execute(
+        """
+        SELECT item_type, item_id, collection_name
+        FROM saved_plan_items
+        WHERE user_id = %s
+        ORDER BY saved_at DESC
+        """,
+        (user_id,),
+    )
+    return cur.fetchall()
+
+
+def _load_custom_items(cur, user_id: int) -> list[dict[str, Any]]:
+    cur.execute(
+        """
+        SELECT custom_item_id, title, notes, address, cost, collection_name, link_url,
+               item_type, description, latitude, longitude, thumbnail_url
+        FROM plan_custom_items
+        WHERE owner_user_id = %s
+        ORDER BY created_at DESC, custom_item_id DESC
+        """,
+        (user_id,),
+    )
+    return [dict(row) for row in cur.fetchall()]
+
+
 def _build_plans_response(user_id: int) -> dict[str, Any]:
-    ensure_journeys_schema()
     with get_cursor() as cur:
-        cur.execute(
-            """
-            SELECT item_type, item_id, collection_name
-            FROM saved_plan_items
-            WHERE user_id = %s
-            ORDER BY saved_at DESC
-            """,
-            (user_id,),
-        )
-        rows = cur.fetchall()
-
-        cur.execute(
-            """
-            SELECT custom_item_id, title, notes, address, cost, collection_name, link_url,
-                   item_type, description, latitude, longitude, thumbnail_url
-            FROM plan_custom_items
-            WHERE owner_user_id = %s
-            ORDER BY created_at DESC, custom_item_id DESC
-            """,
-            (user_id,),
-        )
-        custom_rows = cur.fetchall()
-
+        rows = _load_saved_items(cur, user_id)
+        custom_items = _load_custom_items(cur, user_id)
         journeys = list_journeys(cur, user_id)
         collection_details = _collection_details(cur, user_id)
 
@@ -73,27 +73,9 @@ def _build_plans_response(user_id: int) -> dict[str, Any]:
     saved_activity_ids = [r["item_id"] for r in real_rows if r["item_type"] == "activity"]
     saved_lodging_ids = [r["item_id"] for r in real_rows if r["item_type"] == "lodging"]
 
-    custom_items = [
-        {
-            "custom_item_id": int(r["custom_item_id"]),
-            "title": r.get("title"),
-            "notes": r.get("notes"),
-            "address": r.get("address"),
-            "cost": r.get("cost"),
-            "collection_name": r.get("collection_name"),
-            "link_url": r.get("link_url"),
-            "item_type": r.get("item_type") or "activity",
-            "description": r.get("description"),
-            "latitude": _as_optional_float(r.get("latitude")),
-            "longitude": _as_optional_float(r.get("longitude")),
-            "thumbnail_url": r.get("thumbnail_url"),
-        }
-        for r in custom_rows
-    ]
-
     collection_names_from_items = {r["collection_name"] for r in real_rows if r["collection_name"]}
     collection_names_from_anchors = {r["collection_name"] for r in anchor_rows if r["collection_name"]}
-    collection_names_from_custom = {r["collection_name"] for r in custom_rows if r["collection_name"]}
+    collection_names_from_custom = {r["collection_name"] for r in custom_items if r["collection_name"]}
     collection_names_from_journeys = {j["collection_name"] for j in journeys if j["collection_name"]}
     collections = sorted(
         collection_names_from_items
@@ -115,9 +97,6 @@ def _build_plans_response(user_id: int) -> dict[str, Any]:
 
 def _collection_details(cur, user_id: int) -> list[dict[str, Any]]:
     """Plan rows with dates, for the plans that have one."""
-    cur.execute("SELECT to_regclass('plan_collections') AS table_name")
-    if not cur.fetchone().get("table_name"):
-        return []
     cur.execute(
         """
         SELECT name, start_date::text AS start_date, end_date::text AS end_date
@@ -141,59 +120,23 @@ def get_user_plans(user_id: int) -> dict[str, Any]:
     return _build_plans_response(user_id)
 
 
-def toggle_saved_activity(
-    user_id: int, activity_id: int, collection_name: str | None = None
+def toggle_saved_item(
+    user_id: int, item_type: str, item_id: int, collection_name: str | None = None
 ) -> dict[str, Any]:
     with get_cursor(commit=True) as cur:
         cur.execute(
-            "SELECT id FROM saved_plan_items WHERE user_id = %s AND item_type = 'activity' AND item_id = %s",
-            (user_id, activity_id),
+            "DELETE FROM saved_plan_items WHERE user_id = %s AND item_type = %s AND item_id = %s",
+            (user_id, item_type, item_id),
         )
-        existing = cur.fetchone()
-
-        if existing:
-            cur.execute(
-                "DELETE FROM saved_plan_items WHERE user_id = %s AND item_type = 'activity' AND item_id = %s",
-                (user_id, activity_id),
-            )
-        else:
+        if cur.rowcount == 0:
             cur.execute(
                 """
                 INSERT INTO saved_plan_items (user_id, item_type, item_id, collection_name)
-                VALUES (%s, 'activity', %s, %s)
+                VALUES (%s, %s, %s, %s)
                 ON CONFLICT (user_id, item_type, item_id)
                 DO UPDATE SET collection_name = EXCLUDED.collection_name
                 """,
-                (user_id, activity_id, collection_name),
-            )
-
-    return _build_plans_response(user_id)
-
-
-def toggle_saved_lodging(
-    user_id: int, lodge_id: int, collection_name: str | None = None
-) -> dict[str, Any]:
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            "SELECT id FROM saved_plan_items WHERE user_id = %s AND item_type = 'lodging' AND item_id = %s",
-            (user_id, lodge_id),
-        )
-        existing = cur.fetchone()
-
-        if existing:
-            cur.execute(
-                "DELETE FROM saved_plan_items WHERE user_id = %s AND item_type = 'lodging' AND item_id = %s",
-                (user_id, lodge_id),
-            )
-        else:
-            cur.execute(
-                """
-                INSERT INTO saved_plan_items (user_id, item_type, item_id, collection_name)
-                VALUES (%s, 'lodging', %s, %s)
-                ON CONFLICT (user_id, item_type, item_id)
-                DO UPDATE SET collection_name = EXCLUDED.collection_name
-                """,
-                (user_id, lodge_id, collection_name),
+                (user_id, item_type, item_id, collection_name),
             )
 
     return _build_plans_response(user_id)
@@ -215,7 +158,6 @@ def create_collection(user_id: int, name: str) -> dict[str, Any]:
 
     # Use a stable item_id so we can ON CONFLICT safely.
     # hash() is consistent within a process but not across — use a deterministic hash.
-    import hashlib
     anchor_id = int(hashlib.md5(name.encode()).hexdigest(), 16) % (2**31)
 
     with get_cursor(commit=True) as cur:
@@ -227,16 +169,14 @@ def create_collection(user_id: int, name: str) -> dict[str, Any]:
             """,
             (user_id, anchor_id, name),
         )
-        cur.execute("SELECT to_regclass('plan_collections') AS table_name")
-        if cur.fetchone().get("table_name"):
-            cur.execute(
-                """
-                INSERT INTO plan_collections (owner_user_id, name)
-                VALUES (%s, %s)
-                ON CONFLICT (owner_user_id, name) DO NOTHING
-                """,
-                (user_id, name),
-            )
+        cur.execute(
+            """
+            INSERT INTO plan_collections (owner_user_id, name)
+            VALUES (%s, %s)
+            ON CONFLICT (owner_user_id, name) DO NOTHING
+            """,
+            (user_id, name),
+        )
 
     return _build_plans_response(user_id)
 
@@ -265,9 +205,6 @@ def update_collection_dates(
         raise ValueError("end_date cannot be before start_date")
 
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT to_regclass('plan_collections') AS table_name")
-        if not cur.fetchone().get("table_name"):
-            raise RuntimeError("plan_collections table is missing; run 2026_11_plan_collections.sql")
         cur.execute(
             """
             INSERT INTO plan_collections (owner_user_id, name, start_date, end_date)
@@ -285,14 +222,11 @@ def update_collection_dates(
 
 def delete_collection(user_id: int, name: str) -> dict[str, Any]:
     """Deletes a collection. Items become uncollected (collection_name = NULL)."""
-    ensure_journeys_schema()
     with get_cursor(commit=True) as cur:
-        cur.execute("SELECT to_regclass('plan_collections') AS table_name")
-        if cur.fetchone().get("table_name"):
-            cur.execute(
-                "DELETE FROM plan_collections WHERE owner_user_id = %s AND name = %s",
-                (user_id, name),
-            )
+        cur.execute(
+            "DELETE FROM plan_collections WHERE owner_user_id = %s AND name = %s",
+            (user_id, name),
+        )
         cur.execute(
             """
             UPDATE saved_plan_items
@@ -320,18 +254,14 @@ def delete_collection(user_id: int, name: str) -> dict[str, Any]:
             "UPDATE plan_journeys SET collection_name = NULL WHERE owner_user_id = %s AND collection_name = %s",
             (user_id, name),
         )
-        cur.execute("SELECT to_regclass('plan_itinerary_items') AS table_name")
-        if cur.fetchone().get("table_name"):
-            cur.execute(
-                "DELETE FROM plan_itinerary_items WHERE owner_user_id = %s AND collection_name = %s",
-                (user_id, name),
-            )
-        cur.execute("SELECT to_regclass('plan_itinerary_settings') AS table_name")
-        if cur.fetchone().get("table_name"):
-            cur.execute(
-                "DELETE FROM plan_itinerary_settings WHERE owner_user_id = %s AND collection_name = %s",
-                (user_id, name),
-            )
+        cur.execute(
+            "DELETE FROM plan_itinerary_items WHERE owner_user_id = %s AND collection_name = %s",
+            (user_id, name),
+        )
+        cur.execute(
+            "DELETE FROM plan_itinerary_settings WHERE owner_user_id = %s AND collection_name = %s",
+            (user_id, name),
+        )
 
     return _build_plans_response(user_id)
 
@@ -530,13 +460,31 @@ def revoke_plan_share(user_id: int, collection_name: str | None) -> dict[str, An
     return {"revoked": revoked}
 
 
+def _shared_stop(item_type: str, item_id: int, stop: dict[str, Any], description: str | None) -> dict[str, Any]:
+    """What anyone with the link may see of a stop."""
+    return {
+        "source_type": item_type,
+        "source_id": item_id,
+        "title": stop["title"],
+        "address": stop["address"],
+        "thumbnail_url": stop["thumbnail_url"],
+        "cost": as_float(stop["cost"]),
+        "link_url": stop["link_url"],
+        "description": description,
+        "latitude": as_float(stop["latitude"]),
+        "longitude": as_float(stop["longitude"]),
+    }
+
 
 def get_shared_plan(token: str) -> dict[str, Any] | None:
     """Public read-only payload for a share link. No auth required."""
-    ensure_journeys_schema()
     with get_cursor() as cur:
         cur.execute(
-            "SELECT owner_user_id, collection_name FROM plan_shares WHERE share_token = %s",
+            """
+            SELECT s.owner_user_id, s.collection_name, t.name AS owner_name
+            FROM plan_shares s LEFT JOIN travelers t ON t.user_id = s.owner_user_id
+            WHERE s.share_token = %s
+            """,
             (token,),
         )
         share = cur.fetchone()
@@ -544,117 +492,28 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
             return None
 
         owner_user_id = int(share["owner_user_id"])
-        scope_collection = share["collection_name"]
+        scope = share["collection_name"]
 
-        cur.execute("SELECT name FROM travelers WHERE user_id = %s", (owner_user_id,))
-        owner = cur.fetchone()
+        def in_scope(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [row for row in rows if scope is None or row["collection_name"] == scope]
 
-        cur.execute(
-            """
-            SELECT spi.item_type, spi.item_id, spi.collection_name
-            FROM saved_plan_items spi
-            WHERE spi.user_id = %s AND spi.item_type IN ('activity', 'lodging')
-            ORDER BY spi.saved_at DESC
-            """,
-            (owner_user_id,),
-        )
-        saved_rows = cur.fetchall()
-        if scope_collection is not None:
-            saved_rows = [r for r in saved_rows if r["collection_name"] == scope_collection]
-
-        activity_ids = [r["item_id"] for r in saved_rows if r["item_type"] == "activity"]
-        lodging_ids = [r["item_id"] for r in saved_rows if r["item_type"] == "lodging"]
-
-        activities_by_id: dict[int, dict[str, Any]] = {}
-        if activity_ids:
-            cur.execute(
-                """
-                SELECT activity_id, title, address, thumbnail_url, cost, link_url,
-                       latitude, longitude
-                FROM activities
-                WHERE activity_id = ANY(%s)
-                """,
-                (activity_ids,),
+        saved_items = [
+            row for row in in_scope(_load_saved_items(cur, owner_user_id)) if row["item_type"] != "collection_anchor"
+        ]
+        custom_items = in_scope(_load_custom_items(cur, owner_user_id))
+        journeys = in_scope(list_journeys(cur, owner_user_id))
+        stops = {
+            item_type: load_saved_stops_by_id(
+                cur, item_type, [row["item_id"] for row in saved_items if row["item_type"] == item_type]
             )
-            activities_by_id = {int(r["activity_id"]): dict(r) for r in cur.fetchall()}
-
-        lodgings_by_id: dict[int, dict[str, Any]] = {}
-        if lodging_ids:
-            cur.execute(
-                """
-                SELECT lodge_id, title, address, thumbnail_url, cost, link_url,
-                       latitude, longitude
-                FROM lodgings
-                WHERE lodge_id = ANY(%s)
-                """,
-                (lodging_ids,),
-            )
-            lodgings_by_id = {int(r["lodge_id"]): dict(r) for r in cur.fetchall()}
-
-        cur.execute(
-            """
-            SELECT custom_item_id, title, notes, address, cost, collection_name, link_url,
-                   item_type, description, thumbnail_url, latitude, longitude
-            FROM plan_custom_items
-            WHERE owner_user_id = %s
-            ORDER BY created_at DESC, custom_item_id DESC
-            """,
-            (owner_user_id,),
-        )
-        custom_items = cur.fetchall()
-        if scope_collection is not None:
-            custom_items = [r for r in custom_items if r["collection_name"] == scope_collection]
-
-        journeys = list_journeys(cur, owner_user_id, scope_collection, scoped=scope_collection is not None)
-
-        itinerary_rows = []
-        itinerary_settings = []
-        cur.execute("SELECT to_regclass('plan_itinerary_items') AS table_name")
-        if cur.fetchone().get("table_name"):
-            cur.execute(
-                """
-                SELECT collection_name, plan_itinerary_item_id,
-                       day_date::text AS day_date, position, schedule_type,
-                       start_time::text AS start_time, end_time::text AS end_time,
-                       end_day_date::text AS end_day_date, source_type, source_id, title
-                FROM plan_itinerary_items
-                WHERE owner_user_id = %s
-                ORDER BY collection_name, day_date ASC NULLS LAST,
-                         position ASC, plan_itinerary_item_id ASC
-                """,
-                (owner_user_id,),
-            )
-            itinerary_rows = cur.fetchall()
-            if scope_collection is not None:
-                itinerary_rows = [
-                    row for row in itinerary_rows
-                    if row["collection_name"] == scope_collection
-                ]
-
-        cur.execute("SELECT to_regclass('plan_itinerary_settings') AS table_name")
-        if cur.fetchone().get("table_name"):
-            cur.execute(
-                """
-                SELECT collection_name, start_date::text AS start_date,
-                       end_date::text AS end_date
-                FROM plan_itinerary_settings
-                WHERE owner_user_id = %s
-                """,
-                (owner_user_id,),
-            )
-            itinerary_settings = cur.fetchall()
-            if scope_collection is not None:
-                itinerary_settings = [
-                    row for row in itinerary_settings
-                    if row["collection_name"] == scope_collection
-                ]
-
-    def _group_name(value: Any) -> str:
-        return value if value else "Unsorted"
+            for item_type in ("activity", "lodging")
+        }
+        itineraries = in_scope(load_itineraries(cur, owner_user_id))
 
     groups: dict[str, dict[str, Any]] = {}
 
-    def _group(name: str) -> dict[str, Any]:
+    def group_of(row: dict[str, Any]) -> dict[str, Any]:
+        name = row["collection_name"] or "Unsorted"
         return groups.setdefault(name, {
             "name": name,
             "activities": [],
@@ -663,90 +522,28 @@ def get_shared_plan(token: str) -> dict[str, Any] | None:
             "journeys": [],
         })
 
-    for row in saved_rows:
-        collection = _group(_group_name(row["collection_name"]))
-        if row["item_type"] == "activity" and int(row["item_id"]) in activities_by_id:
-            data = activities_by_id[int(row["item_id"])]
-            collection["activities"].append({
-                "source_type": "activity",
-                "source_id": int(row["item_id"]),
-                "title": data.get("title"),
-                "address": data.get("address"),
-                "thumbnail_url": data.get("thumbnail_url"),
-                "cost": float(data["cost"]) if data.get("cost") is not None else None,
-                "link_url": data.get("link_url"),
-                "latitude": _as_optional_float(data.get("latitude")),
-                "longitude": _as_optional_float(data.get("longitude")),
-            })
-        elif row["item_type"] == "lodging" and int(row["item_id"]) in lodgings_by_id:
-            data = lodgings_by_id[int(row["item_id"])]
-            collection["lodgings"].append({
-                "source_type": "lodging",
-                "source_id": int(row["item_id"]),
-                "title": data.get("title"),
-                "address": data.get("address"),
-                "thumbnail_url": data.get("thumbnail_url"),
-                "cost": float(data["cost"]) if data.get("cost") is not None else None,
-                "link_url": data.get("link_url"),
-                "latitude": _as_optional_float(data.get("latitude")),
-                "longitude": _as_optional_float(data.get("longitude")),
-            })
+    def add_stop(row: dict[str, Any], kind: str, stop: dict[str, Any]) -> None:
+        group_of(row)["lodgings" if kind == "lodging" else "activities"].append(stop)
 
+    for row in saved_items:
+        group_of(row)  # A plan still shows when its only stop has been deleted.
+        item_id = int(row["item_id"])
+        stop = stops[row["item_type"]].get(item_id)
+        if stop:
+            add_stop(row, row["item_type"], _shared_stop(row["item_type"], item_id, stop, stop["description"]))
     for row in custom_items:
-        collection = _group(_group_name(row["collection_name"]))
-        item_type = (row.get("item_type") or "activity").lower()
-        stop = {
-            "source_type": "custom",
-            "source_id": int(row["custom_item_id"]),
-            "title": row.get("title"),
-            "address": row.get("address"),
-            "thumbnail_url": row.get("thumbnail_url"),
-            "cost": _as_optional_float(row.get("cost")),
-            "link_url": row.get("link_url"),
-            "description": row.get("notes") or row.get("description"),
-            "latitude": _as_optional_float(row.get("latitude")),
-            "longitude": _as_optional_float(row.get("longitude")),
-        }
-        if item_type == "lodging":
-            collection["lodgings"].append(stop)
-        else:
-            collection["activities"].append(stop)
-
+        add_stop(row, row["item_type"], _shared_stop(
+            "custom", int(row["custom_item_id"]), row, row["notes"] or row["description"],
+        ))
     for journey in journeys:
-        _group(_group_name(journey["collection_name"]))["journeys"].append(journey)
-
-    for row in itinerary_settings:
-        collection = _group(_group_name(row["collection_name"]))
-        collection["itinerary"] = {
-            "items": [],
-            "start_date": row.get("start_date"),
-            "end_date": row.get("end_date"),
+        group_of(journey)["journeys"].append(journey)
+    for itinerary in itineraries:
+        group_of(itinerary)["itinerary"] = {
+            key: itinerary[key] for key in ("items", "start_date", "end_date")
         }
-
-    for row in itinerary_rows:
-        collection = _group(_group_name(row["collection_name"]))
-        itinerary = collection.setdefault("itinerary", {
-            "items": [],
-            "start_date": None,
-            "end_date": None,
-        })
-        itinerary["items"].append({
-            "plan_itinerary_item_id": row["plan_itinerary_item_id"],
-            "day_date": row.get("day_date"),
-            "position": row.get("position", 0),
-            "schedule_type": row.get("schedule_type") or "time",
-            "start_time": row.get("start_time"),
-            "end_time": row.get("end_time"),
-            "end_day_date": row.get("end_day_date"),
-            "source_type": row.get("source_type"),
-            "source_id": row.get("source_id"),
-            "title": row.get("title"),
-        })
-
-    ordered_groups = sorted(groups.values(), key=lambda g: (g["name"] == "Unsorted", g["name"]))
 
     return {
-        "owner_name": owner.get("name") if owner else None,
-        "scope": scope_collection,
-        "groups": ordered_groups,
+        "owner_name": share["owner_name"],
+        "scope": scope,
+        "groups": sorted(groups.values(), key=lambda g: (g["name"] == "Unsorted", g["name"])),
     }

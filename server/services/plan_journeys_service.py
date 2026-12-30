@@ -1,10 +1,4 @@
-"""Journeys: every way of getting between places in a plan (flight, drive, ferry, bus, train).
-
-Replaces the separate plan_flights / plan_drives tables. The first request after
-deploy creates plan_journeys and copies legacy rows into it (re-pointing any
-itinerary entries), all in one transaction under an advisory lock. The legacy
-tables are left untouched, so rolling back the code is safe.
-"""
+"""Journeys: every way of getting between places in a plan (flight, drive, ferry, bus, train)."""
 from __future__ import annotations
 
 from typing import Any
@@ -30,125 +24,6 @@ _COORD_FIELDS = ("origin_latitude", "origin_longitude", "destination_latitude", 
 _INT_FIELDS = ("distance_meters", "duration_seconds", "price_minor")
 _JSON_FIELDS = ("outbound_legs", "return_legs")
 FIELDS = ("mode", *_TEXT_FIELDS, *_COORD_FIELDS, *_INT_FIELDS, *_JSON_FIELDS)
-
-_schema_ready = False
-
-
-def _columns(cur, table: str) -> set[str]:
-    cur.execute(
-        "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
-        (table,),
-    )
-    return {row["column_name"] for row in cur.fetchall()}
-
-
-def _backfill(cur) -> None:
-    flight_cols = _columns(cur, "plan_flights")
-    if flight_cols:
-        def col(name: str, fallback: str = "NULL") -> str:
-            return name if name in flight_cols else fallback
-
-        cur.execute(
-            f"""
-            INSERT INTO plan_journeys
-                (owner_user_id, collection_name, mode, origin_label, origin_code,
-                 destination_label, destination_code, operator, service_number,
-                 depart_date, depart_time, return_date, outbound_legs, return_legs,
-                 price, price_minor, currency, link_url, notes,
-                 legacy_source, legacy_id, created_at)
-            SELECT owner_user_id, collection_name, 'flight', origin_code, origin_code,
-                   destination_code, destination_code, airline, flight_number,
-                   COALESCE({col('outbound_date')}, departure_date), departure_time,
-                   {col('return_date')},
-                   COALESCE({col('outbound_legs')}, '[]'::jsonb),
-                   COALESCE({col('return_legs')}, '[]'::jsonb),
-                   price, {col('price_minor')}, {col('currency')}, link_url, notes,
-                   'flight', flight_id, created_at
-            FROM plan_flights
-            """
-        )
-    if _columns(cur, "plan_drives"):
-        cur.execute(
-            """
-            INSERT INTO plan_journeys
-                (owner_user_id, collection_name, mode, origin_label, origin_address,
-                 origin_latitude, origin_longitude, destination_label, destination_address,
-                 destination_latitude, destination_longitude, distance_meters,
-                 duration_seconds, notes, legacy_source, legacy_id, created_at)
-            SELECT owner_user_id, collection_name, 'drive', origin_label, origin_address,
-                   origin_latitude, origin_longitude, destination_label, destination_address,
-                   destination_latitude, destination_longitude, distance_meters,
-                   duration_seconds, notes, 'drive', drive_id, created_at
-            FROM plan_drives
-            """
-        )
-    cur.execute("SELECT to_regclass('plan_itinerary_items') AS table_name")
-    if cur.fetchone().get("table_name"):
-        cur.execute("ALTER TABLE plan_itinerary_items DROP CONSTRAINT IF EXISTS plan_itinerary_source_type")
-        cur.execute(
-            """
-            UPDATE plan_itinerary_items i
-            SET source_type = 'journey', source_id = j.journey_id
-            FROM plan_journeys j
-            WHERE i.source_type IN ('flight', 'drive')
-              AND j.legacy_source = i.source_type
-              AND j.legacy_id = i.source_id
-              AND j.owner_user_id = i.owner_user_id
-            """
-        )
-
-
-def ensure_journeys_schema() -> None:
-    """Create plan_journeys (and migrate legacy rows) once per process."""
-    global _schema_ready
-    if _schema_ready:
-        return
-    with get_cursor(commit=True) as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext('plan_journeys_migration'))")
-        cur.execute("SELECT to_regclass('plan_journeys') AS table_name")
-        if not cur.fetchone().get("table_name"):
-            cur.execute(
-                """
-                CREATE TABLE plan_journeys (
-                    journey_id BIGSERIAL PRIMARY KEY,
-                    owner_user_id INTEGER NOT NULL REFERENCES travelers(user_id) ON DELETE CASCADE,
-                    collection_name TEXT,
-                    mode TEXT NOT NULL,
-                    origin_label TEXT,
-                    origin_code TEXT,
-                    origin_address TEXT,
-                    origin_latitude DOUBLE PRECISION,
-                    origin_longitude DOUBLE PRECISION,
-                    destination_label TEXT,
-                    destination_code TEXT,
-                    destination_address TEXT,
-                    destination_latitude DOUBLE PRECISION,
-                    destination_longitude DOUBLE PRECISION,
-                    operator TEXT,
-                    service_number TEXT,
-                    depart_date TEXT,
-                    depart_time TEXT,
-                    return_date TEXT,
-                    outbound_legs JSONB NOT NULL DEFAULT '[]'::jsonb,
-                    return_legs JSONB NOT NULL DEFAULT '[]'::jsonb,
-                    price TEXT,
-                    price_minor INTEGER,
-                    currency TEXT,
-                    link_url TEXT,
-                    notes TEXT,
-                    distance_meters INTEGER,
-                    duration_seconds INTEGER,
-                    legacy_source TEXT,
-                    legacy_id BIGINT,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-                """
-            )
-            cur.execute("CREATE INDEX idx_plan_journeys_owner ON plan_journeys (owner_user_id)")
-            _backfill(cur)
-    _schema_ready = True
-
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = {"journey_id": int(row["journey_id"]), "collection_name": row.get("collection_name")}
@@ -225,7 +100,6 @@ def validate_journey_fields(fields: dict[str, Any], *, partial: bool = False) ->
 
 
 def add_journey(user_id: int, collection_name: str | None, fields: dict[str, Any]) -> int:
-    ensure_journeys_schema()
     values = validate_journey_fields(fields)
     columns = ["owner_user_id", "collection_name", *values]
     with get_cursor(commit=True) as cur:
@@ -241,7 +115,6 @@ def add_journey(user_id: int, collection_name: str | None, fields: dict[str, Any
 
 
 def update_journey(user_id: int, journey_id: int, fields: dict[str, Any]) -> None:
-    ensure_journeys_schema()
     updates = validate_journey_fields(fields, partial=True)
     if "collection_name" in fields:
         updates["collection_name"] = fields["collection_name"] or None
@@ -258,14 +131,11 @@ def update_journey(user_id: int, journey_id: int, fields: dict[str, Any]) -> Non
 
 
 def delete_journey(user_id: int, journey_id: int) -> None:
-    ensure_journeys_schema()
     with get_cursor(commit=True) as cur:
         cur.execute("DELETE FROM plan_journeys WHERE owner_user_id = %s AND journey_id = %s", (user_id, journey_id))
         if cur.rowcount < 1:
             raise JourneyNotFoundError("journey not found")
-        cur.execute("SELECT to_regclass('plan_itinerary_items') AS table_name")
-        if cur.fetchone().get("table_name"):
-            cur.execute(
-                "DELETE FROM plan_itinerary_items WHERE owner_user_id = %s AND source_type = 'journey' AND source_id = %s",
-                (user_id, journey_id),
-            )
+        cur.execute(
+            "DELETE FROM plan_itinerary_items WHERE owner_user_id = %s AND source_type = 'journey' AND source_id = %s",
+            (user_id, journey_id),
+        )

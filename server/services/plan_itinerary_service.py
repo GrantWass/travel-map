@@ -4,59 +4,10 @@ from datetime import date, datetime, time
 from typing import Any
 
 from db import get_cursor
-from services.plan_journeys_service import ensure_journeys_schema
 
 
 SOURCE_TYPES = {"activity", "lodging", "custom", "journey"}
 SCHEDULE_TYPES = {"time", "night"}
-
-
-def _ensure_schema(cur) -> None:
-    """Keep itinerary deploys usable when the one-time SQL has not run yet."""
-    ensure_journeys_schema()
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS plan_itinerary_items (
-            plan_itinerary_item_id BIGSERIAL PRIMARY KEY,
-            owner_user_id INTEGER NOT NULL REFERENCES travelers(user_id) ON DELETE CASCADE,
-            collection_name TEXT NOT NULL,
-            day_date DATE,
-            schedule_type TEXT NOT NULL DEFAULT 'time',
-            start_time TIME,
-            end_time TIME,
-            end_day_date DATE,
-            position INTEGER NOT NULL DEFAULT 0,
-            source_type TEXT,
-            source_id INTEGER,
-            title TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-        """
-    )
-    cur.execute(
-        "ALTER TABLE plan_itinerary_items ADD COLUMN IF NOT EXISTS schedule_type TEXT NOT NULL DEFAULT 'time'"
-    )
-    cur.execute("ALTER TABLE plan_itinerary_items ADD COLUMN IF NOT EXISTS start_time TIME")
-    cur.execute("ALTER TABLE plan_itinerary_items ADD COLUMN IF NOT EXISTS end_time TIME")
-    cur.execute("ALTER TABLE plan_itinerary_items ADD COLUMN IF NOT EXISTS end_day_date DATE")
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS plan_itinerary_settings (
-            owner_user_id INTEGER NOT NULL REFERENCES travelers(user_id) ON DELETE CASCADE,
-            collection_name TEXT NOT NULL,
-            start_date DATE,
-            end_date DATE,
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            PRIMARY KEY (owner_user_id, collection_name)
-        )
-        """
-    )
-    cur.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_plan_itinerary_owner_collection
-        ON plan_itinerary_items (owner_user_id, collection_name)
-        """
-    )
 
 
 def _parse_day(value: Any) -> str | None:
@@ -78,14 +29,12 @@ def _parse_time(value: Any) -> str | None:
 
 
 def _collection_exists(cur, user_id: int, collection_name: str) -> bool:
-    cur.execute("SELECT to_regclass('plan_collections') AS table_name")
-    if cur.fetchone()["table_name"]:
-        cur.execute(
-            "SELECT 1 FROM plan_collections WHERE owner_user_id = %s AND name = %s",
-            (user_id, collection_name),
-        )
-        if cur.fetchone():
-            return True
+    cur.execute(
+        "SELECT 1 FROM plan_collections WHERE owner_user_id = %s AND name = %s",
+        (user_id, collection_name),
+    )
+    if cur.fetchone():
+        return True
     cur.execute(
         "SELECT 1 FROM saved_plan_items WHERE user_id = %s AND collection_name = %s LIMIT 1",
         (user_id, collection_name),
@@ -125,41 +74,58 @@ def _source_belongs_to_collection(
 
 
 def list_plan_itinerary(user_id: int, collection_name: str) -> dict[str, Any]:
-    with get_cursor(commit=True) as cur:
-        _ensure_schema(cur)
+    with get_cursor() as cur:
         return _read_itinerary(cur, user_id, collection_name)
 
 
-def _read_itinerary(cur, user_id, collection_name):
+def load_itineraries(cur, user_id: int, collection_name: str | None = None) -> list[dict[str, Any]]:
+    """Every plan's itinerary, or just the named plan's."""
+    where = "owner_user_id = %s"
+    params: list[Any] = [user_id]
+    if collection_name is not None:
+        where += " AND collection_name = %s"
+        params.append(collection_name)
+
+    itineraries: dict[str, dict[str, Any]] = {}
+
+    def itinerary_for(name: str) -> dict[str, Any]:
+        return itineraries.setdefault(name, {
+            "collection_name": name, "items": [], "start_date": None, "end_date": None, "revision": "",
+        })
+
     cur.execute(
-        """
-        SELECT plan_itinerary_item_id, day_date::text AS day_date, position,
+        f"""
+        SELECT collection_name, start_date::text AS start_date, end_date::text AS end_date,
+               EXTRACT(EPOCH FROM updated_at)::text AS revision
+        FROM plan_itinerary_settings
+        WHERE {where}
+        """,
+        params,
+    )
+    for row in cur.fetchall():
+        itinerary_for(row["collection_name"]).update(row)
+    cur.execute(
+        f"""
+        SELECT collection_name, plan_itinerary_item_id, day_date::text AS day_date, position,
                schedule_type, start_time::text AS start_time, end_time::text AS end_time,
                end_day_date::text AS end_day_date,
                source_type, source_id, title
         FROM plan_itinerary_items
-        WHERE owner_user_id = %s AND collection_name = %s
+        WHERE {where}
         ORDER BY day_date ASC NULLS LAST, position ASC, plan_itinerary_item_id ASC
         """,
-        (user_id, collection_name),
+        params,
     )
-    items = [dict(row) for row in cur.fetchall()]
-    cur.execute(
-        """
-        SELECT start_date::text AS start_date, end_date::text AS end_date,
-               EXTRACT(EPOCH FROM updated_at)::text AS revision
-        FROM plan_itinerary_settings
-        WHERE owner_user_id = %s AND collection_name = %s
-        """,
-        (user_id, collection_name),
-    )
-    settings = cur.fetchone() or {}
-    return {
-        "items": items,
-        "start_date": settings.get("start_date"),
-        "end_date": settings.get("end_date"),
-        "revision": settings.get("revision", ""),
-    }
+    for row in cur.fetchall():
+        item = dict(row)
+        itinerary_for(item.pop("collection_name"))["items"].append(item)
+    return list(itineraries.values())
+
+
+def _read_itinerary(cur, user_id: int, collection_name: str) -> dict[str, Any]:
+    found = load_itineraries(cur, user_id, collection_name)
+    itinerary = found[0] if found else {"items": [], "start_date": None, "end_date": None, "revision": ""}
+    return {key: itinerary[key] for key in ("items", "start_date", "end_date", "revision")}
 
 
 class ItineraryConflictError(Exception):
@@ -230,7 +196,6 @@ def replace_plan_itinerary(
         raise ValueError("end_date must be on or after start_date")
 
     with get_cursor(commit=True) as cur:
-        _ensure_schema(cur)
         if not _collection_exists(cur, user_id, collection_name):
             raise LookupError("plan not found")
         # The per-plan lock serializes the revision check and replacement, including first saves.

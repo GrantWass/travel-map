@@ -19,7 +19,7 @@ from services.plan_collaboration_service import (
 )
 from services.plan_editor_invites_service import accept_editor_invite, manage_editor_invite
 from services.plan_itinerary_service import ItineraryConflictError, list_plan_itinerary, replace_plan_itinerary
-from services.plan_journeys_service import JourneyNotFoundError, add_journey, delete_journey, ensure_journeys_schema, update_journey
+from services.plan_journeys_service import JourneyNotFoundError, add_journey, delete_journey, update_journey
 from services.plans_service import (
     PlanNotFoundError,
     add_custom_item,
@@ -33,11 +33,11 @@ from services.plans_service import (
     move_custom_item_to_collection,
     move_item_to_collection,
     revoke_plan_share,
-    toggle_saved_activity,
-    toggle_saved_lodging,
+    toggle_saved_item,
     update_custom_item,
     update_collection_dates,
 )
+from services.values import as_float
 
 plans_bp = Blueprint("plans", __name__)
 
@@ -61,7 +61,6 @@ def plan_editor(*, target="item"):
             if collection_id is None or not 0 < collection_id < 2**63:
                 abort(404)
 
-            ensure_journeys_schema()
             try:
                 with get_cursor(commit=True) as cur, use_transaction_cursor(cur):
                     plan = lock_shared_collection(cur, collection_id, user["user_id"])
@@ -99,17 +98,6 @@ def _plan_actor():
     return require_authenticated_user()
 
 
-def _to_optional_float(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-
-
 @plans_bp.route("/users/me/plans", methods=["GET"])
 @plan_editor(target="list")
 def get_plans():
@@ -128,7 +116,7 @@ def toggle_activity(activity_id: int):
 
     body = request.get_json(silent=True) or {}
     collection_name = body.get("collection_name") or None
-    plans = toggle_saved_activity(user["user_id"], activity_id, collection_name)
+    plans = toggle_saved_item(user["user_id"], "activity", activity_id, collection_name)
     return jsonify(plans), 200
 
 
@@ -139,7 +127,7 @@ def toggle_lodging(lodge_id: int):
 
     body = request.get_json(silent=True) or {}
     collection_name = body.get("collection_name") or None
-    plans = toggle_saved_lodging(user["user_id"], lodge_id, collection_name)
+    plans = toggle_saved_item(user["user_id"], "lodging", lodge_id, collection_name)
     return jsonify(plans), 200
 
 
@@ -264,8 +252,8 @@ def add_custom_plan_item():
         collection_name=to_nullable_string(body.get("collection_name")) or None,
         item_type=str(body.get("item_type") or "activity"),
         description=to_nullable_string(body.get("description")),
-        latitude=_to_optional_float(body.get("latitude")),
-        longitude=_to_optional_float(body.get("longitude")),
+        latitude=as_float(body.get("latitude")),
+        longitude=as_float(body.get("longitude")),
         thumbnail_url=to_nullable_string(body.get("thumbnail_url")),
     )
     return jsonify(plans), 201

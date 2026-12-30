@@ -1,11 +1,9 @@
 from db import get_cursor
+from services.saved_stops_service import load_saved_stops
 
 
 def list_shared_collections(user_id):
     with get_cursor() as cur:
-        cur.execute("SELECT to_regclass('plan_collaborators') AS table_name")
-        if not cur.fetchone()["table_name"]:
-            return []
         cur.execute(
             """
             SELECT c.collection_id, c.name, t.name AS owner_name
@@ -117,26 +115,8 @@ def scope_plans_response(cur, plans, name):
         plans[key] = [item for item in plans[key] if item["collection_name"] == name]
     plans["collection_details"] = [plan for plan in plans["collection_details"] if plan["name"] == name]
 
-    for item_type, table, id_column in (
-        ("activity", "activities", "activity_id"),
-        ("lodging", "lodgings", "lodge_id"),
-    ):
+    for item_type in ("activity", "lodging"):
         ids = [item["item_id"] for item in plans["saved_items"] if item["item_type"] == item_type]
         plans[f"saved_{item_type}_ids"] = ids
-        if not ids:
-            plans[f"shared_{item_type}_stops"] = []
-            continue
-        location = "s.location" if item_type == "activity" else "NULL"
-        cur.execute(
-            f"""
-            SELECT {location} AS location, s.{id_column}, s.trip_id, s.title, s.description, s.address, s.thumbnail_url,
-                   s.cost::double precision AS cost, s.link_url,
-                   s.latitude, s.longitude, t.title AS trip_title,
-                   t.thumbnail_url AS trip_thumbnail
-            FROM {table} s LEFT JOIN trips t ON t.trip_id = s.trip_id
-            WHERE s.{id_column} = ANY(%s)
-            """,
-            (ids,),
-        )
-        plans[f"shared_{item_type}_stops"] = cur.fetchall()
+        plans[f"shared_{item_type}_stops"] = load_saved_stops(cur, item_type, ids)
     return plans

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from decimal import Decimal
 import re
 from typing import Any
 
 from services.auth_service import to_nullable_string
+from services.values import as_float
 
 # Priority scoring weights are intentionally explicit so product tuning is easy.
 # The total is normalized to 100 points.
@@ -27,22 +27,6 @@ TRIP_PRIORITY_COVERAGE_POINTS = {
 TRIP_PRIORITY_ITEM_COUNT_CAP = 6
 
 
-def _as_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, Decimal):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        return None
-
-
 def _word_count(value: Any) -> int:
     text = to_nullable_string(value)
     if not text:
@@ -56,7 +40,7 @@ def _has_non_empty_text(value: Any) -> bool:
 
 
 def _has_coordinates(latitude: Any, longitude: Any) -> bool:
-    return _as_float(latitude) is not None and _as_float(longitude) is not None
+    return as_float(latitude) is not None and as_float(longitude) is not None
 
 
 def score_trip_priority(trip: dict[str, Any]) -> dict[str, Any]:
@@ -75,7 +59,7 @@ def score_trip_priority(trip: dict[str, Any]) -> dict[str, Any]:
     trip_has_coordinates = _has_coordinates(trip.get("latitude"), trip.get("longitude"))
     trip_title_words = _word_count(trip.get("title"))
     trip_description_words = _word_count(trip.get("description"))
-    trip_has_cost = _as_float(trip.get("cost")) is not None
+    trip_has_cost = as_float(trip.get("cost")) is not None
 
     # Activities/lodgings are intentionally pooled together to enforce equal weight.
     items: list[dict[str, Any]] = []
@@ -151,7 +135,7 @@ def score_trip_priority(trip: dict[str, Any]) -> dict[str, Any]:
         has_place_text = _has_non_empty_text(item.get("place_text"))
         has_image = _has_non_empty_text(item.get("thumbnail_url"))
         has_coords = _has_coordinates(item.get("latitude"), item.get("longitude"))
-        has_cost = _as_float(item.get("cost")) is not None
+        has_cost = as_float(item.get("cost")) is not None
         description_words = _word_count(item.get("description"))
         item_description_words_total += description_words
 

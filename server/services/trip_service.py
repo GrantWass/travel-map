@@ -9,6 +9,7 @@ from typing import Any
 from db import get_cursor
 from services.auth_service import to_nullable_string
 from services.trip_priority import score_trip_priority
+from services.values import as_float
 
 VALID_VISIBILITY = {"public", "private", "friends"}
 VALID_DURATION = {"multiday trip", "day trip", "overnight trip"}
@@ -28,22 +29,6 @@ class TripNotFoundError(LookupError):
 
 class TripForbiddenError(PermissionError):
     pass
-
-
-def _as_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, Decimal):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        return None
 
 
 def _as_int(value: Any, *, default: int = 0) -> int:
@@ -78,12 +63,12 @@ def _serialize_trip_base(row: dict[str, Any]) -> dict[str, Any]:
         "thumbnail_url": row.get("thumbnail_url"),
         "title": row.get("title") or "",
         "description": row.get("description"),
-        "latitude": _as_float(row.get("latitude")),
-        "longitude": _as_float(row.get("longitude")),
-        "cost": _as_float(row.get("cost")),
+        "latitude": as_float(row.get("latitude")),
+        "longitude": as_float(row.get("longitude")),
+        "cost": as_float(row.get("cost")),
         "duration": row.get("duration"),
         "like_count": max(_as_int(row.get("like_count"), default=0), 0),
-        "priority_score": _as_float(row.get("priority_score")),
+        "priority_score": as_float(row.get("priority_score")),
         "date": row.get("date"),
         "visibility": row.get("visibility") or "public",
         "owner_user_id": int(row["owner_user_id"]),
@@ -276,9 +261,9 @@ def _fetch_trip_children_by_ids(
                     "title": lodging.get("title"),
                     "description": lodging.get("description"),
                     "link_url": lodging.get("link_url"),
-                    "latitude": _as_float(lodging.get("latitude")),
-                    "longitude": _as_float(lodging.get("longitude")),
-                    "cost": _as_float(lodging.get("cost")),
+                    "latitude": as_float(lodging.get("latitude")),
+                    "longitude": as_float(lodging.get("longitude")),
+                    "cost": as_float(lodging.get("cost")),
                 }
                 for lodging in raw_lodgings
             ]
@@ -294,9 +279,9 @@ def _fetch_trip_children_by_ids(
                     "location": activity.get("location"),
                     "description": activity.get("description"),
                     "link_url": activity.get("link_url"),
-                    "latitude": _as_float(activity.get("latitude")),
-                    "longitude": _as_float(activity.get("longitude")),
-                    "cost": _as_float(activity.get("cost")),
+                    "latitude": as_float(activity.get("latitude")),
+                    "longitude": as_float(activity.get("longitude")),
+                    "cost": as_float(activity.get("cost")),
                 }
                 for activity in raw_activities
             ]
