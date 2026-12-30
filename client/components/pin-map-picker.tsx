@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 import { Loader2, MapPin } from "lucide-react";
 
+import { createBaseMap, DEFAULT_CENTER } from "@/components/base-map";
 import { Button } from "@/components/ui/button";
 import Modal from "@/components/ui/modal";
 import type { PlaceCenter, PlaceOption } from "@/lib/client-types";
@@ -16,8 +16,6 @@ interface PinMapPickerProps {
   onClose: () => void;
   onConfirm: (place: PlaceOption) => void;
 }
-
-const DEFAULT_CENTER: [number, number] = [39.5, -98.35];
 
 export default function PinMapPicker({
   open,
@@ -71,23 +69,7 @@ export default function PinMapPicker({
       return;
     }
 
-    const map = L.map(mapContainerRef.current, {
-      center: mapCenter,
-      zoom: initialZoom,
-      minZoom: 2,
-      worldCopyJump: true,
-      zoomControl: false,
-      attributionControl: false,
-    });
-
-    L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${process.env.NEXT_PUBLIC_CARTO_API_KEY ?? ""}`, {
-      maxZoom: 19,
-      minZoom: 2,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>',
-    }).addTo(map);
-
-    L.control.zoom({ position: "bottomright" }).addTo(map);
-
+    const map = createBaseMap(mapContainerRef.current, { center: mapCenter, zoom: initialZoom });
     mapRef.current = map;
 
     map.on("click", async (event: L.LeafletMouseEvent) => {

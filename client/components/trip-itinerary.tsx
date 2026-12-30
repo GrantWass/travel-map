@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { getTripItinerary, saveTripItinerary } from "@/lib/api-client";
+import { formatLongDay, isoDay, parseIsoDay } from "@/lib/calendar-days";
 import { cn } from "@/lib/utils";
 
 interface ItineraryActivity {
@@ -38,26 +39,6 @@ interface Draft {
 }
 
 const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
-
-function isoDay(date: Date): string {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-}
-
-function parseIsoDay(value: string): Date {
-    const [y, m, d] = value.split("-").map(Number);
-    return new Date(y, m - 1, d);
-}
-
-function formatDayHeading(value: string): string {
-    return parseIsoDay(value).toLocaleDateString("en-US", {
-        weekday: "long",
-        month: "short",
-        day: "numeric",
-    });
-}
 
 export default function TripItinerary({ tripId, activities, canEdit }: TripItineraryProps) {
     const [open, setOpen] = useState(false);
@@ -446,7 +427,7 @@ export default function TripItinerary({ tripId, activities, canEdit }: TripItine
                             {selectedDay ? (
                                 <>
                                     <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-                                        {formatDayHeading(selectedDay)}
+                                        {formatLongDay(selectedDay)}
                                     </p>
                                     {dayItems.length > 0 ? (
                                         dayItems.map((draft, index) => (

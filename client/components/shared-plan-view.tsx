@@ -9,17 +9,13 @@ import { JourneyCard } from "@/components/journey-form";
 import SharedItinerary from "@/components/shared-itinerary";
 import type { SharedMapStop } from "@/components/shared-plan-map";
 import StopItemCard, { ACTIVITY_CARD_CONFIG, LODGING_CARD_CONFIG, StopSection } from "@/components/stop-item-card";
-import type { PlanJourney, SharedPlan, SharedPlanStop } from "@/lib/api-client";
+import type { SharedPlan, SharedPlanStop } from "@/lib/api-client";
 import { routePoints, sortJourneys } from "@/lib/journeys";
+import { hasCoordinates } from "@/lib/map-geography";
 import { cn } from "@/lib/utils";
 
 // Leaflet touches window at import time, so only load the map client-side.
 const SharedPlanMap = dynamic(() => import("@/components/shared-plan-map"), { ssr: false });
-
-function hasValidCoordinates(stop: SharedPlanStop): stop is SharedMapStop["stop"] {
-    return Number.isFinite(stop.latitude) && Number.isFinite(stop.longitude)
-        && Math.abs(stop.latitude!) <= 90 && Math.abs(stop.longitude!) <= 180;
-}
 
 const stopKey = (groupIndex: number, kind: SharedMapStop["kind"], index: number) => `${groupIndex}-${kind}-${index}`;
 const cardId = (key: string) => `shared-item-${key}`;
@@ -35,7 +31,7 @@ export default function SharedPlanView({ plan }: { plan: SharedPlan }) {
         const stops = plan.groups.flatMap((group, gi) => [
             ...group.activities.map((stop, index) => ({ key: stopKey(gi, "activity", index), kind: "activity" as const, stop })),
             ...group.lodgings.map((stop, index) => ({ key: stopKey(gi, "stay", index), kind: "stay" as const, stop })),
-        ]).filter((entry): entry is SharedMapStop => hasValidCoordinates(entry.stop));
+        ]).filter((entry): entry is SharedMapStop => hasCoordinates(entry.stop));
         const journeys = plan.groups.flatMap((group) => group.journeys ?? []);
         const pointsByKey = new Map<string, [number, number][]>([
             ...stops.map(({ key, stop }): [string, [number, number][]] => [key, [[stop.latitude, stop.longitude]]]),

@@ -15,8 +15,6 @@ export function formatStopCost(cost: number | string | null | undefined): string
     return numeric % 1 === 0 ? `$${numeric}/person` : `$${numeric.toFixed(2)}/person`;
 }
 
-export const formatStopAddress = formatAddress;
-
 export interface StopItem {
     title?: string | null;
     description?: string | null;
@@ -96,7 +94,7 @@ export default function StopItemCard({
 }: StopItemCardProps) {
     const hasImage = Boolean(thumbnailUrl);
     const costLabel = formatStopCost(item.cost);
-    const addressLabel = formatStopAddress(item.address);
+    const addressLabel = formatAddress(item.address);
 
     const toggle = () => onSelect();
 

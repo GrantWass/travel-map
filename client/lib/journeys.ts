@@ -1,4 +1,5 @@
 import type { JourneyMode, PlanJourney } from "@/lib/api-client";
+import { hasCoordinates } from "@/lib/map-geography";
 
 export const JOURNEY_MODES: { mode: JourneyMode; label: string; verb: string }[] = [
   { mode: "flight", label: "Flight", verb: "Fly" },
@@ -79,8 +80,8 @@ export function sortJourneys(journeys: PlanJourney[]): PlanJourney[] {
 export function hasRouteCoordinates(journey: PlanJourney): journey is PlanJourney & {
   origin_latitude: number; origin_longitude: number; destination_latitude: number; destination_longitude: number;
 } {
-  return [journey.origin_latitude, journey.origin_longitude, journey.destination_latitude, journey.destination_longitude]
-    .every((value) => typeof value === "number" && Number.isFinite(value));
+  return hasCoordinates({ latitude: journey.origin_latitude, longitude: journey.origin_longitude })
+    && hasCoordinates({ latitude: journey.destination_latitude, longitude: journey.destination_longitude });
 }
 
 /** Journeys drawn as a line; flights are left off the map. */

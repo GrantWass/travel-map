@@ -2,8 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import L from "leaflet";
-import { unwrapPoints, viewportBounds } from "@/lib/map-geography";
-import "leaflet/dist/leaflet.css";
+import { hasCoordinates, unwrapPoints, viewportBounds } from "@/lib/map-geography";
 
 import { useTripMapStore } from "@/stores/trip-map-store";
 import type { TripActivity, TripLodging, Trip } from "@/lib/api-types";
@@ -11,7 +10,9 @@ import type { MapBounds, PlanJourney } from "@/lib/api-client";
 import { createTripIcon, createClusterIcon, createActivityIcon, createLodgingIcon, stopMarkerSize, tripMarkerSize } from "@/components/map-icons";
 import { PinLayer, type MapPin } from "@/components/pin-layer";
 import { RouteLines } from "@/components/route-lines";
+import { createBaseMap, DEFAULT_CENTER } from "@/components/base-map";
 import { routePoints } from "@/lib/journeys";
+import { getLocationKey, getTripTimestamp } from "@/lib/utils";
 
 interface MapViewProps {
     onSelectTripById: (tripId: number | null) => void;
@@ -40,12 +41,6 @@ interface StoredMapView {
     lat: number;
     lng: number;
     zoom: number;
-}
-
-function hasCoordinates<T extends Pick<TripActivity, "latitude" | "longitude">>(
-    value: T,
-): value is T & { latitude: number; longitude: number } {
-    return typeof value.latitude === "number" && typeof value.longitude === "number";
 }
 
 function readStoredMapView(): StoredMapView | null {
@@ -84,15 +79,6 @@ function persistMapView(map: L.Map) {
         zoom: map.getZoom(),
     };
     window.sessionStorage.setItem(STORED_MAP_VIEW_KEY, JSON.stringify(payload));
-}
-
-function getLocationKey(lat: number, lng: number): string {
-    return `${lat.toFixed(6)}:${lng.toFixed(6)}`;
-}
-
-function getTripTimestamp(dateValue: string | null | undefined): number {
-    const timestamp = Date.parse(dateValue ?? "");
-    return Number.isNaN(timestamp) ? 0 : timestamp;
 }
 
 function getMostRecentTripsByLocation(trips: Trip[]): Trip[] {
@@ -234,27 +220,13 @@ export default function MapView({
 
         const storedMapView = readStoredMapView();
 
-        const map = L.map(mapContainerRef.current, {
-            center: storedMapView ? [storedMapView.lat, storedMapView.lng] : [39.5, -98.35],
+        const map = createBaseMap(mapContainerRef.current, {
+            center: storedMapView ? [storedMapView.lat, storedMapView.lng] : DEFAULT_CENTER,
             zoom: storedMapView ? storedMapView.zoom : 5,
-            minZoom: 2,
-            worldCopyJump: true,
-            zoomControl: false,
-            attributionControl: false,
             zoomAnimationThreshold: 3,
             wheelDebounceTime: 50,
             wheelPxPerZoomLevel: 90,
-        });
-
-        L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${process.env.NEXT_PUBLIC_CARTO_API_KEY ?? ""}`, {
-            maxZoom: 19,
-            minZoom: 2,
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>',
-            updateWhenIdle: true,
-            keepBuffer: 3,
-        }).addTo(map);
-
-        L.control.zoom({ position: "bottomright" }).addTo(map);
+        }, { updateWhenIdle: true, keepBuffer: 3 });
 
         // Locate / "home" button — positioned below the zoom control
         const locateControl = new L.Control({ position: "bottomright" });

@@ -36,6 +36,11 @@ export function formatShortDay(value: string) {
   return parseIsoDay(value).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 }
 
+/** "Tuesday, Mar 2" */
+export function formatLongDay(value: string) {
+  return parseIsoDay(value).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+}
+
 /** "Mar 2–8", or "Mar 30 – Apr 5" across months. */
 export function formatRange(start: string, end: string) {
   const from = parseIsoDay(start);

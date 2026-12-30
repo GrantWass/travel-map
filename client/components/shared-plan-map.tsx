@@ -2,8 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 
+import { createBaseMap, DEFAULT_CENTER } from "@/components/base-map";
 import { createActivityIcon, createLodgingIcon, stopMarkerSize } from "@/components/map-icons";
 import { PinLayer, type MapPin } from "@/components/pin-layer";
 import { RouteLines } from "@/components/route-lines";
@@ -51,20 +51,7 @@ export default function SharedPlanMap({ stops, journeys, focusPoints, openKey, o
         const container = containerRef.current;
         if (!container) return;
 
-        const map = L.map(container, {
-            center: [39.5, -98.35],
-            zoom: 4,
-            minZoom: 2,
-            worldCopyJump: true,
-            zoomControl: false,
-            scrollWheelZoom: false,
-            attributionControl: false,
-        });
-        L.control.zoom({ position: "bottomright" }).addTo(map);
-        L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${process.env.NEXT_PUBLIC_CARTO_API_KEY ?? ""}`, {
-            subdomains: "abcd",
-            maxZoom: 19,
-        }).addTo(map);
+        const map = createBaseMap(container, { center: DEFAULT_CENTER, zoom: 4, scrollWheelZoom: false });
         fit(map, focusRef.current, false);
         fittedRef.current = focusRef.current;
 

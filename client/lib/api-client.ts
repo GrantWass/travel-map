@@ -144,8 +144,6 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return promise;
 }
 
-const PLACEHOLDER_TRIP_IMAGE = "/placeholder-trip.svg";
-
 // --- Session ---
 
 export async function getSession(): Promise<SessionResponse> {
@@ -211,16 +209,6 @@ export async function getDeferredTripIds(bounds?: MapBounds): Promise<number[]> 
   appendBounds(params, bounds);
   const data = await requestJson<{ trip_ids: number[] }>(`/trips/deferred-ids?${params.toString()}`, { method: "GET" });
   return data.trip_ids;
-}
-
-export async function getTrip(tripId: number): Promise<Trip> {
-  const data = await requestJson<{ trip: Trip }>(`/trips/${tripId}`, { method: "GET" });
-
-  return {
-    ...data.trip,
-    description: data.trip.description || "No trip description yet.",
-    thumbnail_url: data.trip.thumbnail_url || PLACEHOLDER_TRIP_IMAGE,
-  };
 }
 
 export async function createTrip(payload: CreateTripPayload): Promise<Trip> {
@@ -498,7 +486,7 @@ export interface PlanEditor {
 
 type SharedStopDetails = { trip_title: string | null; trip_thumbnail: string | null };
 
-interface SavedPlans {
+export interface SavedPlans {
   saved_activity_ids: number[];
   saved_lodging_ids: number[];
   saved_items: SavedPlanItem[];
@@ -929,8 +917,4 @@ export async function updatePlanCollectionDates(
     method: "PATCH",
     body: JSON.stringify({ collection_name: collectionName, start_date: startDate, end_date: endDate }),
   });
-}
-
-export async function getSharedPlan(token: string): Promise<SharedPlan> {
-  return requestJson<SharedPlan>(`/plans/shared/${encodeURIComponent(token)}`);
 }

@@ -1,3 +1,12 @@
+/** Whether something has a real spot on the map. */
+export function hasCoordinates<T extends { latitude?: number | null; longitude?: number | null }>(
+  value: T,
+): value is T & { latitude: number; longitude: number } {
+  const { latitude, longitude } = value;
+  return typeof latitude === "number" && typeof longitude === "number"
+    && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
+}
+
 /** Keep storage/API coordinates canonical; map coordinates may cross ±180°. */
 export function wrapLongitude(longitude: number): number {
   return ((longitude + 180) % 360 + 360) % 360 - 180;

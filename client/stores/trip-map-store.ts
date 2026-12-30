@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import type { TripActivity, TripLodging, Trip } from "@/lib/api-types";
 import type { SavedActivityEntry, SavedLodgingEntry } from "@/lib/client-types";
-import type { CustomPlanItem, PlanCollectionDetail, PlanJourney, SavedPlanItem } from "@/lib/api-client";
+import type { CustomPlanItem, PlanCollectionDetail, PlanJourney, SavedPlanItem, SavedPlans } from "@/lib/api-client";
 import { getLocationKey, getTripTimestamp } from "@/lib/utils";
 import {
     fetchDeferredTripsWithChildren,
@@ -49,18 +49,9 @@ interface TripMapStoreState {
     showTripInFullScreen: (trip: Trip) => void;
     showFullScreenTripInSidebar: () => void;
     previewTripAtLocation: (trip: Trip) => void;
-    setSavedActivityIds: (ids: number[]) => void;
-    setSavedLodgingIds: (ids: number[]) => void;
-    setSavedItems: (items: SavedPlanItem[]) => void;
-    setCustomItems: (items: CustomPlanItem[]) => void;
-    setJourneys: (journeys: PlanJourney[]) => void;
-    setCollections: (collections: string[]) => void;
-    setCollectionDetails: (details: PlanCollectionDetail[]) => void;
+    setPlans: (plans: SavedPlans) => void;
     setSelectedCollection: (name: string | null) => void;
-    toggleSavedActivityId: (id: number) => void;
-    toggleSavedLodgingId: (id: number) => void;
-    removeSavedActivityId: (id: number) => void;
-    removeSavedLodgingId: (id: number) => void;
+    toggleSavedId: (type: "activity" | "lodging", id: number) => void;
     setIsLoadingTrips: (isLoading: boolean ) => void;
     setIsLoadingTripById: (isLoading: boolean) => void;
     getSavedActivities: () => SavedActivityEntry[];
@@ -332,34 +323,23 @@ export const useTripMapStore = create<TripMapStoreState>((set, get) => ({
             selectedActivity: null,
             selectedLodging: null,
         }),
-    setSavedActivityIds: (savedActivityIds) => set({ savedActivityIds }),
-    setSavedLodgingIds: (savedLodgingIds) => set({ savedLodgingIds }),
-    setSavedItems: (savedItems) => set({ savedItems }),
-    setCustomItems: (customItems) => set({ customItems }),
-    setJourneys: (journeys) => set({ journeys }),
-    setCollections: (collections) => set({ collections }),
-    setCollectionDetails: (collectionDetails) => set({ collectionDetails }),
+    setPlans: (plans) =>
+        set({
+            savedActivityIds: plans.saved_activity_ids,
+            savedLodgingIds: plans.saved_lodging_ids,
+            savedItems: plans.saved_items ?? [],
+            customItems: plans.custom_items ?? [],
+            journeys: plans.journeys ?? [],
+            collections: plans.collections ?? [],
+            collectionDetails: plans.collection_details ?? [],
+        }),
     setSelectedCollection: (selectedCollection) => set({ selectedCollection }),
-    toggleSavedActivityId: (id) =>
-        set((state) => ({
-            savedActivityIds: state.savedActivityIds.includes(id)
-                ? state.savedActivityIds.filter((savedId) => savedId !== id)
-                : [id, ...state.savedActivityIds],
-        })),
-    toggleSavedLodgingId: (id) =>
-        set((state) => ({
-            savedLodgingIds: state.savedLodgingIds.includes(id)
-                ? state.savedLodgingIds.filter((savedId) => savedId !== id)
-                : [id, ...state.savedLodgingIds],
-        })),
-    removeSavedActivityId: (id) =>
-        set((state) => ({
-            savedActivityIds: state.savedActivityIds.filter((savedId) => savedId !== id),
-        })),
-    removeSavedLodgingId: (id) =>
-        set((state) => ({
-            savedLodgingIds: state.savedLodgingIds.filter((savedId) => savedId !== id),
-        })),
+    toggleSavedId: (type, id) =>
+        set((state) => {
+            const key = type === "activity" ? "savedActivityIds" : "savedLodgingIds";
+            const ids = state[key];
+            return { [key]: ids.includes(id) ? ids.filter((savedId) => savedId !== id) : [id, ...ids] };
+        }),
     setIsLoadingTrips: (isLoadingTrips) => set({ isLoadingTrips }),
     setIsLoadingTripById: (isLoadingTripById) => set({ isLoadingTripById }),
     getSavedActivities: () => {
