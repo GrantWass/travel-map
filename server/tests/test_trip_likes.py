@@ -2,7 +2,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from services import trip_service
+from services import trip_social_service
 
 
 class FakeCursor:
@@ -39,9 +39,9 @@ class TripLikeTests(unittest.TestCase):
             yield cursor
 
         def like(user_id, liked):
-            return trip_service.set_trip_like(trip_id=5, user_id=user_id, liked=liked)
+            return trip_social_service.set_trip_like(trip_id=5, user_id=user_id, liked=liked)
 
-        with patch.object(trip_service, "get_cursor", get_cursor), patch.object(trip_service, "get_trip", return_value={"trip_id": 5}):
+        with patch.object(trip_social_service, "get_cursor", get_cursor), patch.object(trip_social_service, "get_trip", return_value={"trip_id": 5}):
             self.assertEqual(like(1, True), 5)
             self.assertEqual(like(1, True), 5)
             self.assertEqual(like(2, True), 6)
@@ -49,9 +49,9 @@ class TripLikeTests(unittest.TestCase):
             self.assertEqual(like(1, False), 5)
 
     def test_hidden_trips_cannot_be_liked(self):
-        with patch.object(trip_service, "get_trip", return_value=None):
-            with self.assertRaises(trip_service.TripNotFoundError):
-                trip_service.set_trip_like(trip_id=5, user_id=1, liked=True)
+        with patch.object(trip_social_service, "get_trip", return_value=None):
+            with self.assertRaises(trip_social_service.TripNotFoundError):
+                trip_social_service.set_trip_like(trip_id=5, user_id=1, liked=True)
 
 
 if __name__ == "__main__":

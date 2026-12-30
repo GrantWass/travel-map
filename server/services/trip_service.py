@@ -9,7 +9,7 @@ from typing import Any
 from db import get_cursor
 from services.auth_service import to_nullable_string
 from services.trip_priority import score_trip_priority
-from services.values import as_float
+from services.values import as_datetime_iso, as_float, as_int
 
 VALID_VISIBILITY = {"public", "private", "friends"}
 VALID_DURATION = {"multiday trip", "day trip", "overnight trip"}
@@ -31,32 +31,6 @@ class TripForbiddenError(PermissionError):
     pass
 
 
-def _as_int(value: Any, *, default: int = 0) -> int:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, Decimal):
-        return int(value)
-
-    text = str(value).strip()
-    if not text:
-        return default
-
-    try:
-        return int(text)
-    except ValueError:
-        return default
-
-
-def _as_datetime_iso(value: Any) -> str | None:
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return None
-
-
 def _serialize_trip_base(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "trip_id": int(row["trip_id"]),
@@ -67,7 +41,7 @@ def _serialize_trip_base(row: dict[str, Any]) -> dict[str, Any]:
         "longitude": as_float(row.get("longitude")),
         "cost": as_float(row.get("cost")),
         "duration": row.get("duration"),
-        "like_count": max(_as_int(row.get("like_count"), default=0), 0),
+        "like_count": max(as_int(row.get("like_count"), default=0), 0),
         "priority_score": as_float(row.get("priority_score")),
         "date": row.get("date"),
         "visibility": row.get("visibility") or "public",
@@ -293,7 +267,7 @@ def _fetch_trip_children_by_ids(
                     "user_id": int(comment["user_id"]),
                     "trip_id": int(comment["trip_id"]),
                     "body": comment.get("body") or "",
-                    "created_at": _as_datetime_iso(comment.get("created_at")),
+                    "created_at": as_datetime_iso(comment.get("created_at")),
                     "user_name": comment.get("user_name"),
                     "user_profile_image_url": comment.get("user_profile_image_url"),
                 }
@@ -776,82 +750,40 @@ def _insert_tags(cur, *, trip_id: int, tags: list[Any]):
         )
 
 
-def _insert_lodgings(cur, *, trip_id: int, lodgings: list[Any]):
-    for index, lodging in enumerate(lodgings):
-        if not isinstance(lodging, dict):
-            continue
-
-        field_prefix = f"lodgings[{index + 1}]"
-        latitude = _parse_latitude(lodging.get("latitude"), field_name=f"{field_prefix}.latitude")
-        longitude = _parse_longitude(lodging.get("longitude"), field_name=f"{field_prefix}.longitude")
-        geo_location = _to_geo_wkt(latitude, longitude)
-        cost = _parse_cost(lodging.get("cost"), field_name=f"{field_prefix}.cost")
-
-        cur.execute(
-            """
-            INSERT INTO lodgings (
-                trip_id,
-                address,
-                thumbnail_url,
-                title,
-                description,
-                link_url,
-                geo_location,
-                cost
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, ST_GeogFromText(%s), %s)
-            """,
-            (
-                trip_id,
-                to_nullable_string(lodging.get("address")),
-                _parse_thumbnail_url(lodging.get("thumbnail_url")),
-                to_nullable_string(lodging.get("title")),
-                to_nullable_string(lodging.get("description")),
-                _parse_link_url(lodging.get("link_url")),
-                geo_location,
-                cost,
-            ),
-        )
+_STOP_TABLES = {
+    "lodging": ("lodgings", "lodge_id", ("address", "title", "description")),
+    "activity": ("activities", "activity_id", ("address", "title", "location", "description")),
+}
 
 
-def _insert_activities(cur, *, trip_id: int, activities: list[Any]):
-    for index, activity in enumerate(activities):
-        if not isinstance(activity, dict):
-            continue
+def _insert_stop(cur, kind: str, *, trip_id: int, stop: dict[str, Any], field_prefix: str = "") -> int:
+    """Add one stay or activity to a trip and return its id."""
+    table, id_column, text_fields = _STOP_TABLES[kind]
+    latitude = _parse_latitude(stop.get("latitude"), field_name=f"{field_prefix}latitude")
+    longitude = _parse_longitude(stop.get("longitude"), field_name=f"{field_prefix}longitude")
+    values = {
+        "trip_id": trip_id,
+        **{field: to_nullable_string(stop.get(field)) for field in text_fields},
+        "thumbnail_url": _parse_thumbnail_url(stop.get("thumbnail_url")),
+        "link_url": _parse_link_url(stop.get("link_url")),
+        "cost": _parse_cost(stop.get("cost"), field_name=f"{field_prefix}cost"),
+    }
+    cur.execute(
+        f"""
+        INSERT INTO {table} ({", ".join(values)}, geo_location)
+        VALUES ({", ".join(["%s"] * len(values))}, ST_GeogFromText(%s))
+        RETURNING {id_column}
+        """,
+        (*values.values(), _to_geo_wkt(latitude, longitude)),
+    )
+    return int(cur.fetchone()[id_column])
 
-        field_prefix = f"activities[{index + 1}]"
-        latitude = _parse_latitude(activity.get("latitude"), field_name=f"{field_prefix}.latitude")
-        longitude = _parse_longitude(activity.get("longitude"), field_name=f"{field_prefix}.longitude")
-        geo_location = _to_geo_wkt(latitude, longitude)
-        cost = _parse_cost(activity.get("cost"), field_name=f"{field_prefix}.cost")
 
-        cur.execute(
-            """
-            INSERT INTO activities (
-                trip_id,
-                address,
-                thumbnail_url,
-                title,
-                location,
-                description,
-                link_url,
-                geo_location,
-                cost
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, ST_GeogFromText(%s), %s)
-            """,
-            (
-                trip_id,
-                to_nullable_string(activity.get("address")),
-                _parse_thumbnail_url(activity.get("thumbnail_url")),
-                to_nullable_string(activity.get("title")),
-                to_nullable_string(activity.get("location")),
-                to_nullable_string(activity.get("description")),
-                _parse_link_url(activity.get("link_url")),
-                geo_location,
-                cost,
-            ),
-        )
+def _insert_stops(cur, *, trip_id: int, fields: dict[str, Any]) -> None:
+    for kind, (name, _, _) in _STOP_TABLES.items():
+        for index, stop in enumerate(fields[name]):
+            if isinstance(stop, dict):
+                _insert_stop(cur, kind, trip_id=trip_id, stop=stop, field_prefix=f"{name}[{index + 1}].")
 
 
 def _parse_common_trip_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -932,8 +864,7 @@ def create_trip(*, owner_user_id: int, payload: dict[str, Any]) -> dict[str, Any
         trip_id = int(created["trip_id"])
 
         _insert_tags(cur, trip_id=trip_id, tags=fields["tags"])
-        _insert_lodgings(cur, trip_id=trip_id, lodgings=fields["lodgings"])
-        _insert_activities(cur, trip_id=trip_id, activities=fields["activities"])
+        _insert_stops(cur, trip_id=trip_id, fields=fields)
 
     created_trip = get_trip(trip_id, owner_user_id)
     if not created_trip:
@@ -983,102 +914,21 @@ def _require_trip_editor(*, trip_id: int, user_id: int):
     raise TripForbiddenError("only the trip owner or collaborator can edit this trip")
 
 
-def add_lodging(*, trip_id: int, owner_user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-    _require_trip_editor(trip_id=trip_id, user_id=owner_user_id)
-
-    title = to_nullable_string(payload.get("title"))
-    if not title:
+def _add_stop(kind: str, *, trip_id: int, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    _require_trip_editor(trip_id=trip_id, user_id=user_id)
+    if not to_nullable_string(payload.get("title")):
         raise TripValidationError("title is required")
-
-    latitude = _parse_latitude(payload.get("latitude"))
-    longitude = _parse_longitude(payload.get("longitude"))
-    geo_location = _to_geo_wkt(latitude, longitude)
-
     with get_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            INSERT INTO lodgings (
-                trip_id,
-                address,
-                thumbnail_url,
-                title,
-                description,
-                geo_location,
-                cost
-            )
-            VALUES (%s, %s, %s, %s, %s, ST_GeogFromText(%s), %s)
-            RETURNING lodge_id
-            """,
-            (
-                trip_id,
-                to_nullable_string(payload.get("address")),
-                _parse_thumbnail_url(payload.get("thumbnail_url")),
-                title,
-                to_nullable_string(payload.get("description")),
-                geo_location,
-                _parse_cost(payload.get("cost")),
-            ),
-        )
-        row = cur.fetchone()
-
-    if not row:
-        raise TripValidationError("failed to create lodging")
+        stop_id = _insert_stop(cur, kind, trip_id=trip_id, stop=payload)
+    return {_STOP_TABLES[kind][1]: stop_id, "trip_id": trip_id}
 
 
-    return {
-        "lodge_id": int(row["lodge_id"]),
-        "trip_id": trip_id,
-    }
+def add_lodging(*, trip_id: int, owner_user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    return _add_stop("lodging", trip_id=trip_id, user_id=owner_user_id, payload=payload)
 
 
 def add_activity(*, trip_id: int, owner_user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-    _require_trip_editor(trip_id=trip_id, user_id=owner_user_id)
-
-    title = to_nullable_string(payload.get("title"))
-    if not title:
-        raise TripValidationError("title is required")
-
-    latitude = _parse_latitude(payload.get("latitude"))
-    longitude = _parse_longitude(payload.get("longitude"))
-    geo_location = _to_geo_wkt(latitude, longitude)
-
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            INSERT INTO activities (
-                trip_id,
-                address,
-                thumbnail_url,
-                title,
-                location,
-                description,
-                geo_location,
-                cost
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, ST_GeogFromText(%s), %s)
-            RETURNING activity_id
-            """,
-            (
-                trip_id,
-                to_nullable_string(payload.get("address")),
-                _parse_thumbnail_url(payload.get("thumbnail_url")),
-                title,
-                to_nullable_string(payload.get("location")),
-                to_nullable_string(payload.get("description")),
-                geo_location,
-                _parse_cost(payload.get("cost")),
-            ),
-        )
-        row = cur.fetchone()
-
-    if not row:
-        raise TripValidationError("failed to create activity")
-
-
-    return {
-        "activity_id": int(row["activity_id"]),
-        "trip_id": trip_id,
-    }
+    return _add_stop("activity", trip_id=trip_id, user_id=owner_user_id, payload=payload)
 
 
 def update_trip(*, trip_id: int, owner_user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1122,10 +972,8 @@ def update_trip(*, trip_id: int, owner_user_id: int, payload: dict[str, Any]) ->
         _insert_tags(cur, trip_id=trip_id, tags=fields["tags"])
 
         cur.execute("DELETE FROM lodgings WHERE trip_id = %s", (trip_id,))
-        _insert_lodgings(cur, trip_id=trip_id, lodgings=fields["lodgings"])
-
         cur.execute("DELETE FROM activities WHERE trip_id = %s", (trip_id,))
-        _insert_activities(cur, trip_id=trip_id, activities=fields["activities"])
+        _insert_stops(cur, trip_id=trip_id, fields=fields)
 
     updated_trip = get_trip(trip_id, owner_user_id)
     if not updated_trip:
@@ -1254,177 +1102,3 @@ def get_user_profile(*, user_id: int, viewer_user_id: int | None) -> dict[str, A
         },
         "trips": trip_entries,
     }
-
-
-def list_trip_comments(*, trip_id: int, viewer_user_id: int | None) -> list[dict[str, Any]]:
-    trip = get_trip(trip_id=trip_id, viewer_user_id=viewer_user_id)
-    if not trip:
-        raise TripNotFoundError("trip not found")
-
-    with get_cursor() as cur:
-        cur.execute(
-            """
-            SELECT
-                c.comment_id,
-                c.user_id,
-                c.trip_id,
-                c.body,
-                c.created_at,
-                u.name AS user_name,
-                u.profile_image_url AS user_profile_image_url
-            FROM comments c
-            JOIN travelers u ON u.user_id = c.user_id
-            WHERE c.trip_id = %s
-            ORDER BY c.created_at DESC
-            """,
-            (trip_id,),
-        )
-        rows = cur.fetchall()
-
-    comments: list[dict[str, Any]] = []
-    for row in rows:
-        comments.append(
-            {
-                "comment_id": int(row["comment_id"]),
-                "user_id": int(row["user_id"]),
-                "trip_id": int(row["trip_id"]),
-                "body": row.get("body") or "",
-                "created_at": _as_datetime_iso(row.get("created_at")),
-                "user_name": row.get("user_name"),
-                "user_profile_image_url": row.get("user_profile_image_url"),
-            }
-        )
-
-    return comments
-
-
-def create_trip_comment(*, trip_id: int, user_id: int, body: Any) -> dict[str, Any]:
-    trip = get_trip(trip_id=trip_id, viewer_user_id=user_id)
-    if not trip:
-        raise TripNotFoundError("trip not found")
-
-    normalized_body = to_nullable_string(body)
-    if not normalized_body:
-        raise TripValidationError("comment body is required")
-    if len(normalized_body) > 1200:
-        raise TripValidationError("comment body must be 1200 characters or fewer")
-
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            INSERT INTO comments (user_id, trip_id, body)
-            VALUES (%s, %s, %s)
-            RETURNING comment_id, user_id, trip_id, body, created_at
-            """,
-            (user_id, trip_id, normalized_body),
-        )
-        created_comment = cur.fetchone()
-
-        if not created_comment:
-            raise TripValidationError("failed to create comment")
-
-        cur.execute(
-            """
-            SELECT name, profile_image_url
-            FROM travelers
-            WHERE user_id = %s
-            LIMIT 1
-            """,
-            (user_id,),
-        )
-        author_row = cur.fetchone()
-
-
-    return {
-        "comment_id": int(created_comment["comment_id"]),
-        "user_id": int(created_comment["user_id"]),
-        "trip_id": int(created_comment["trip_id"]),
-        "body": created_comment.get("body") or "",
-        "created_at": _as_datetime_iso(created_comment.get("created_at")),
-        "user_name": author_row.get("name") if author_row else None,
-        "user_profile_image_url": author_row.get("profile_image_url") if author_row else None,
-    }
-
-
-def set_trip_like(*, trip_id: int, user_id: int, liked: bool) -> int:
-    """Like or unlike a trip, once per person, and return its total likes."""
-    if not get_trip(trip_id=trip_id, viewer_user_id=user_id):
-        raise TripNotFoundError("trip not found")
-
-    with get_cursor(commit=True) as cur:
-        if liked:
-            cur.execute(
-                "INSERT INTO trip_likes (user_id, trip_id) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING trip_id",
-                (user_id, trip_id),
-            )
-        else:
-            cur.execute(
-                "DELETE FROM trip_likes WHERE user_id = %s AND trip_id = %s RETURNING trip_id",
-                (user_id, trip_id),
-            )
-        if cur.fetchone():
-            cur.execute(
-                """
-                UPDATE trips
-                SET like_count = GREATEST(COALESCE(like_count, 0) + %s, 0)
-                WHERE trip_id = %s
-                RETURNING like_count
-                """,
-                (1 if liked else -1, trip_id),
-            )
-        else:
-            # Already in the requested state: the total stands.
-            cur.execute("SELECT like_count FROM trips WHERE trip_id = %s", (trip_id,))
-        row = cur.fetchone()
-
-    if not row:
-        raise TripNotFoundError("trip not found")
-    return max(_as_int(row.get("like_count"), default=0), 0)
-
-
-def list_liked_trip_ids(*, user_id: int) -> list[int]:
-    with get_cursor() as cur:
-        cur.execute("SELECT trip_id FROM trip_likes WHERE user_id = %s", (user_id,))
-        return [int(row["trip_id"]) for row in cur.fetchall()]
-
-
-def get_unread_trip_comment_count_by_trip(*, user_id: int) -> dict[int, int]:
-    with get_cursor() as cur:
-        cur.execute(
-            """
-            SELECT c.trip_id, COUNT(*) AS unread_count
-            FROM comments c
-            JOIN trips t ON t.trip_id = c.trip_id
-            LEFT JOIN user_comment_read_state rs ON rs.user_id = %s
-            WHERE t.owner_user_id = %s
-            AND c.user_id <> %s
-            AND (rs.last_seen_trip_comment_at IS NULL OR c.created_at > rs.last_seen_trip_comment_at)
-            GROUP BY c.trip_id
-            """,
-            (user_id, user_id, user_id),
-        )
-        rows = cur.fetchall()
-
-    return {
-        int(row["trip_id"]): int(row["unread_count"])
-        for row in rows
-        if row.get("trip_id") is not None and row.get("unread_count") is not None
-    }
-
-
-def mark_trip_comment_notifications_read(*, user_id: int) -> str | None:
-
-    with get_cursor(commit=True) as cur:
-        cur.execute(
-            """
-            INSERT INTO user_comment_read_state (user_id, last_seen_trip_comment_at)
-            VALUES (%s, NOW())
-            ON CONFLICT (user_id)
-            DO UPDATE SET last_seen_trip_comment_at = EXCLUDED.last_seen_trip_comment_at
-            RETURNING last_seen_trip_comment_at
-            """,
-            (user_id,),
-        )
-        row = cur.fetchone()
-
-    return _as_datetime_iso(row.get("last_seen_trip_comment_at")) if row else None

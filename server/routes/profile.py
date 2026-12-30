@@ -3,12 +3,8 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from services.auth_service import UNSET, get_authenticated_user, mark_onboarding_steps_complete, require_authenticated_user, to_nullable_string, update_user_settings
-from services.trip_service import (
-    get_unread_trip_comment_count_by_trip,
-    get_user_profile,
-    list_user_trips,
-    mark_trip_comment_notifications_read,
-)
+from services.trip_service import get_user_profile, list_user_trips
+from services.trip_social_service import get_unread_trip_comment_count_by_trip, mark_trip_comment_notifications_read
 from services.auth_service import search_users as svc_search_users
 from services.sms_service import create_sms_invite as svc_create_sms_invite, create_link_invite as svc_create_link_invite, claim_sms_invite as svc_claim_sms_invite
 from services.friendship_service import create_friend_request as svc_create_friend_request, respond_friend_request as svc_respond_friend_request

@@ -14,18 +14,15 @@ from services.trip_service import (
     add_lodging,
     add_trip_collaborator,
     create_trip,
-    create_trip_comment,
     delete_trip,
     get_trip,
     get_trip_children_by_ids,
     get_trips_by_ids,
     list_non_public_visible_trip_ids,
-    list_trip_comments,
     list_trips,
     update_trip,
-    list_liked_trip_ids,
-    set_trip_like,
 )
+from services.trip_social_service import create_trip_comment, list_liked_trip_ids, list_trip_comments, set_trip_like
 
 trips_bp = Blueprint("trips", __name__)
 

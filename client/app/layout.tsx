@@ -4,6 +4,7 @@ import AuthBootstrap from "@/components/auth-bootstrap";
 import { APP_NAME, APP_NAME_DESCRIPTION, APP_KEYWORDS } from "@/lib/branding";
 import "./globals.css";
 import { Ultron } from "@/components/ultron";
+import { WebAnalytics } from "@/components/web-analytics";
 
 const _geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const _geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
@@ -97,6 +98,7 @@ export default function RootLayout({
             <body className={`${_geist.variable} ${_geistMono.variable} ${_brandDisplay.variable} font-sans antialiased overflow-hidden`}>
                 <AuthBootstrap>{children}</AuthBootstrap>
                 <Ultron />
+                <WebAnalytics />
             </body>
         </html>
     );

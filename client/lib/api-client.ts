@@ -446,6 +446,8 @@ export async function searchUsers(q: string) {
 
 // --- Plans ---
 
+export type SavedStopType = "activity" | "lodging";
+
 export interface SavedPlanItem {
   item_type: "activity" | "lodging";
   item_id: number;
@@ -542,24 +544,16 @@ export async function getSavedPlans(sharedCollectionId?: number): Promise<SavedP
   return requestJson<SavedPlans>(planPath("", sharedCollectionId), { method: "GET" });
 }
 
-export async function toggleSavedActivity(
-  activityId: number,
-  collectionName?: string | null,
-  sharedCollectionId?: number,
-): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(planPath(`/activities/${activityId}`, sharedCollectionId), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ collection_name: collectionName ?? null }),
-  });
-}
+const STOP_PATHS = { activity: "activities", lodging: "lodgings" };
 
-export async function toggleSavedLodging(
-  lodgeId: number,
+/** Saves a trip's stop to plans, or takes it out. */
+export async function toggleSavedStop(
+  type: SavedStopType,
+  id: number,
   collectionName?: string | null,
   sharedCollectionId?: number,
 ): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(planPath(`/lodgings/${lodgeId}`, sharedCollectionId), {
+  return requestJson<SavedPlans>(planPath(`/${STOP_PATHS[type]}/${id}`, sharedCollectionId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ collection_name: collectionName ?? null }),
@@ -580,22 +574,12 @@ export async function deletePlanCollection(name: string): Promise<SavedPlans> {
   });
 }
 
-export async function moveActivityToCollection(
-  activityId: number,
+export async function moveSavedStop(
+  type: SavedStopType,
+  id: number,
   collectionName: string | null,
 ): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/activities/${activityId}/collection`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ collection_name: collectionName }),
-  });
-}
-
-export async function moveLodgingToCollection(
-  lodgeId: number,
-  collectionName: string | null,
-): Promise<SavedPlans> {
-  return requestJson<SavedPlans>(`/users/me/plans/lodgings/${lodgeId}/collection`, {
+  return requestJson<SavedPlans>(`/users/me/plans/${STOP_PATHS[type]}/${id}/collection`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ collection_name: collectionName }),

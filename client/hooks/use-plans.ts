@@ -10,16 +10,15 @@ import {
   deletePlanJourney,
   getSavedPlans,
   leaveSharedPlan,
-  moveActivityToCollection,
   moveCustomPlanItemToCollection,
-  moveLodgingToCollection,
-  toggleSavedActivity,
-  toggleSavedLodging,
+  moveSavedStop,
+  toggleSavedStop,
   updateCustomPlanItem,
   updatePlanCollectionDates,
   updatePlanJourney,
   type CustomPlanItem,
   type SavedPlans,
+  type SavedStopType,
   type SharedPlanCollection,
 } from "@/lib/api-client";
 import type { TripActivity, TripLodging } from "@/lib/api-types";
@@ -159,14 +158,13 @@ export function usePlans({ userId, panelOpen, onRequireAuth }: UsePlansParams) {
   const edit = (operation: () => Promise<SavedPlans>) => (sharedPlan ? editSharedPlan : editOwnPlans)(operation);
 
   /** Saves a trip's stop to the user's own plans, or takes it out. Shows right away, and is undone if it fails. */
-  const toggleSaved = useCallback((type: "activity" | "lodging", id: number, collectionName?: string | null) => {
+  const toggleSaved = useCallback((type: SavedStopType, id: number, collectionName?: string | null) => {
     if (userId === null) {
       onRequireAuth();
       return;
     }
-    const save = type === "activity" ? toggleSavedActivity : toggleSavedLodging;
     toggleSavedId(type, id);
-    editOwnPlans(() => save(id, collectionName), () => toggleSavedId(type, id));
+    editOwnPlans(() => toggleSavedStop(type, id, collectionName), () => toggleSavedId(type, id));
   }, [editOwnPlans, onRequireAuth, toggleSavedId, userId]);
 
   // Memoized so moving the map doesn't rebuild every plan marker (and close its popup).
@@ -245,16 +243,16 @@ export function usePlans({ userId, panelOpen, onRequireAuth }: UsePlansParams) {
     onDeleteJourney: (journeyId) => edit(() => deletePlanJourney(journeyId, sharedId)),
     onUpdateCollectionDates: (name, startDate, endDate) => edit(() => updatePlanCollectionDates(name, startDate, endDate, sharedId)),
     onToggleSavedActivity: (id) => sharedPlan
-      ? editSharedPlan(() => toggleSavedActivity(id, sharedPlan.collection.name, sharedId))
+      ? editSharedPlan(() => toggleSavedStop("activity", id, sharedPlan.collection.name, sharedId))
       : toggleSaved("activity", id),
     onToggleSavedLodging: (id) => sharedPlan
-      ? editSharedPlan(() => toggleSavedLodging(id, sharedPlan.collection.name, sharedId))
+      ? editSharedPlan(() => toggleSavedStop("lodging", id, sharedPlan.collection.name, sharedId))
       : toggleSaved("lodging", id),
     // Moving between plans is only offered in the user's own.
     onCreateCollection: (name) => editOwnPlans(() => createPlanCollection(name)),
     onDeleteCollection: (name) => editOwnPlans(() => deletePlanCollection(name)),
-    onMoveActivity: (id, collectionName) => editOwnPlans(() => moveActivityToCollection(id, collectionName)),
-    onMoveLodging: (id, collectionName) => editOwnPlans(() => moveLodgingToCollection(id, collectionName)),
+    onMoveActivity: (id, collectionName) => editOwnPlans(() => moveSavedStop("activity", id, collectionName)),
+    onMoveLodging: (id, collectionName) => editOwnPlans(() => moveSavedStop("lodging", id, collectionName)),
     onMoveCustomItem: (itemId, collectionName) => editOwnPlans(() => moveCustomPlanItemToCollection(itemId, collectionName)),
   };
 

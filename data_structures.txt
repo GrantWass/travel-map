@@ -236,21 +236,6 @@ Relationships:
 
 ---
 
-## TABLE: user_planned_trips
-
-Trips a user plans to take.
-
-Columns:
-
-* user_id
-* trip_id
-
-Relationships:
-
-* many-to-many users ↔ trips
-
----
-
 ## TABLE: saved_plan_items
 
 Individual activities or lodgings saved by a user to their plans, optionally organized into named collections.
@@ -345,7 +330,6 @@ travelers
 │       └── user_favorite_travelers
 │
 ├── planning
-│       ├── user_planned_trips
 │       └── saved_plan_items (activities/lodgings in collections)
 │
 └── sms_invites
@@ -367,7 +351,6 @@ Users interact with trips by:
 
 * commenting
 * favoriting
-* planning trips (user_planned_trips)
 * saving activities/lodgings into named collections (saved_plan_items)
 
 Users interact with other users by:
