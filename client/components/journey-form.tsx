@@ -378,15 +378,16 @@ function legSummary(legs: FlightLeg[] | null | undefined): string | null {
   return legs.map((leg) => [leg.flight_number, `${leg.origin_code}→${leg.destination_code}`].filter(Boolean).join(" ")).join(" · ");
 }
 
-/** One card for every journey: mode icon, route, when, and the essentials. */
-export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded, onSave, onDelete, moveMenu }: {
+/** One card for every journey: mode icon, route, when, and the essentials. Read-only without onSave and onDelete. */
+export function JourneyCard({ id, journey, planPlaces = [], isExpanded, onToggleExpanded, onSave, onDelete, moveMenu }: {
+  id?: string;
   journey: PlanJourney;
-  planPlaces: PlanPlace[];
+  planPlaces?: PlanPlace[];
   isExpanded: boolean;
   onToggleExpanded: () => void;
-  onSave: (patch: PlanJourneyPayload) => void;
-  onDelete: () => void;
-  moveMenu: React.ReactNode;
+  onSave?: (patch: PlanJourneyPayload) => void;
+  onDelete?: () => void;
+  moveMenu?: React.ReactNode;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -394,7 +395,7 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
   const meta = journeyModeMeta(journey.mode);
   const Icon = JOURNEY_ICONS[journey.mode];
 
-  if (isEditing) {
+  if (isEditing && onSave) {
     return (
       <div className="rounded-2xl border border-primary/30 bg-secondary/40 p-3">
         <JourneyForm
@@ -417,6 +418,7 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
   return (
     <>
       <div
+        id={id}
         role="button"
         tabIndex={0}
         onClick={onToggleExpanded}
@@ -429,10 +431,10 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <p className="truncate text-sm font-medium text-foreground">{journeyTitle(journey)}</p>
+              <p className={`text-sm font-medium text-foreground ${isExpanded ? "" : "truncate"}`}>{journeyTitle(journey)}</p>
               {price && <span className="max-w-full rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground">{price}</span>}
             </div>
-            <p className="truncate text-xs text-muted-foreground">{summary || `${meta.label} · add a date`}</p>
+            <p className={`text-xs text-muted-foreground ${isExpanded ? "" : "truncate"}`}>{summary || (onSave ? `${meta.label} · add a date` : meta.label)}</p>
           </div>
           {isExpanded ? <ChevronUp className="h-4 w-4 flex-shrink-0 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 flex-shrink-0 text-muted-foreground" />}
         </div>
@@ -446,7 +448,7 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
               {journey.link_url && (
                 <span className="inline-flex min-w-0 max-w-full items-center gap-1">
                   <WebsiteChip url={journey.link_url} className="min-w-0" />
-                  {journey.mode === "flight" && (
+                  {onSave && journey.mode === "flight" && (
                     <button type="button" onClick={() => setConfirmRemoveLink(true)} className="inline-flex items-center rounded-full p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" aria-label="Remove link and imported details" title="Remove link and imported details">
                       <X className="h-3 w-3" />
                     </button>
@@ -454,7 +456,7 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
                 </span>
               )}
             </div>
-            <div className="flex items-center border-t border-border/40 pt-2">
+            {onSave && onDelete && <div className="flex items-center border-t border-border/40 pt-2">
               <button type="button" onClick={() => setIsEditing(true)} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground">
                 <Pencil className="h-3 w-3" /> Edit
               </button>
@@ -464,7 +466,7 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
-            </div>
+            </div>}
           </div>
         )}
       </div>
@@ -472,7 +474,7 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
         open={confirmDelete}
         title={`Delete this ${meta.label.toLowerCase()}?`}
         description="It will be removed from your plan and itinerary."
-        onConfirm={() => { onDelete(); setConfirmDelete(false); }}
+        onConfirm={() => { onDelete?.(); setConfirmDelete(false); }}
         onCancel={() => setConfirmDelete(false)}
       />
       <ConfirmDialog
@@ -480,7 +482,7 @@ export function JourneyCard({ journey, planPlaces, isExpanded, onToggleExpanded,
         title="Remove this link?"
         description="The link and any details imported from it will be removed. Details you typed yourself are kept."
         confirmLabel="Remove"
-        onConfirm={() => { onSave(clearImportedFlightDetails(journey)); setConfirmRemoveLink(false); }}
+        onConfirm={() => { onSave?.(clearImportedFlightDetails(journey)); setConfirmRemoveLink(false); }}
         onCancel={() => setConfirmRemoveLink(false)}
       />
     </>

@@ -73,7 +73,7 @@ const thailandPlan = {
     name: "Thailand",
     activities: [stop(1, "Wat Pho", "Chiang Mai, Thailand"), stop(2, "Wat Pho", "Sanam Chai Road, Bangkok, Thailand", "Bring a scarf")],
     lodgings: [stop(3, "Riverside Hotel", "Khlong San, Bangkok, Thailand")],
-    journeys: [{ journey_id: 9, collection_name: "Thailand", mode: "train", origin_label: "Bangkok", destination_label: "Chiang Mai", operator: "State Railway", service_number: "9", depart_date: "2027-03-02", depart_time: "18:40", outbound_legs: [], return_legs: [], notes: "Lower berths", link_url: null, price: null, duration_seconds: null, distance_meters: null }],
+    journeys: [{ journey_id: 9, collection_name: "Thailand", mode: "train", origin_label: "Bangkok", origin_latitude: 13.74, origin_longitude: 100.52, destination_label: "Chiang Mai", destination_latitude: 18.78, destination_longitude: 99.02, operator: "State Railway", service_number: "9", depart_date: "2027-03-02", depart_time: "18:40", outbound_legs: [], return_legs: [], notes: "Lower berths", link_url: null, price: null, duration_seconds: null, distance_meters: null }],
     itinerary: { start_date: "2027-03-02", end_date: "2027-03-13", items: [
       item(1, "2027-03-02", "Riverside Hotel", null, null, { schedule_type: "night", end_day_date: null, source_type: "custom", source_id: 3 }),
       item(2, "2027-03-02", "Wat Pho", "10:00:00", "11:30:00", { source_type: "custom", source_id: 2 }),
@@ -118,6 +118,34 @@ test.describe("shared date-line plan", () => {
     // A global fit would leave the stops almost a world apart; a Pacific fit uses regional tiles.
     const src = await map.locator("img.leaflet-tile").first().getAttribute("src");
     expect(Number(src?.match(/voyager\/(\d+)\//)?.[1])).toBeGreaterThanOrEqual(4);
+  });
+
+  test("the shared page shows travel lines and links the map to the list", async ({ page }, testInfo) => {
+    for (const [name, viewport] of [["phone", { width: 390, height: 760 }], ["desktop", { width: 1440, height: 900 }]] as const) {
+      await page.setViewportSize(viewport);
+      await page.goto("/shared-plan/itinerary-test");
+      const map = page.locator(".leaflet-container");
+      await expect(map.locator("path.leaflet-interactive")).toHaveCount(1);
+      await expect(map.locator(".leaflet-marker-icon").first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+      await page.screenshot({ path: testInfo.outputPath(`shared-page-${name}.png`) });
+    }
+    // On desktop the map takes everything beside the list.
+    expect(await page.locator(".leaflet-container").boundingBox()).toMatchObject({ x: 440, y: 0, width: 1000, height: 900 });
+
+    const hotel = page.locator("#shared-item-0-stay-0");
+    await hotel.click();
+    const pin = page.locator('.leaflet-marker-icon[aria-label="Stay, Riverside Hotel"]');
+    await expect(pin).toHaveAttribute("aria-current", "true");
+    await hotel.click();
+    await expect(page.locator('.leaflet-marker-icon[aria-current="true"]')).toHaveCount(0);
+
+    const train = page.locator("#shared-item-journey-9");
+    await train.click();
+    await expect(train.getByText("Lower berths")).toBeVisible();
+    await expect(train.getByRole("button", { name: /Edit|Delete/ })).toHaveCount(0);
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: testInfo.outputPath("shared-page-open.png") });
   });
 
   for (const [name, viewport] of [["desktop", { width: 1280, height: 720 }], ["phone", { width: 390, height: 760 }]] as const) {

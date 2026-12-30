@@ -83,6 +83,18 @@ export function hasRouteCoordinates(journey: PlanJourney): journey is PlanJourne
     .every((value) => typeof value === "number" && Number.isFinite(value));
 }
 
+/** Journeys drawn as a line; flights are left off the map. */
+export function mappedRoutes(journeys: PlanJourney[]) {
+  return journeys.filter(hasRouteCoordinates).filter((journey) => journey.mode !== "flight");
+}
+
+export function routePoints(journeys: PlanJourney[]): [number, number][] {
+  return mappedRoutes(journeys).flatMap((journey): [number, number][] => [
+    [journey.origin_latitude, journey.origin_longitude],
+    [journey.destination_latitude, journey.destination_longitude],
+  ]);
+}
+
 /** Directions link for any journey with mapped endpoints (transit for train/bus). */
 export function journeyDirectionsUrl(journey: PlanJourney): string | null {
   if (!hasRouteCoordinates(journey) || journey.mode === "flight") return null;

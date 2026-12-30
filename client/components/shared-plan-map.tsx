@@ -2,151 +2,122 @@
 
 import { useEffect, useRef } from "react";
 import L from "leaflet";
-import { unwrapPoints } from "@/lib/map-geography";
 import "leaflet/dist/leaflet.css";
 
-import type { SharedPlan } from "@/lib/api-client";
 import { createActivityIcon, createLodgingIcon, stopMarkerSize } from "@/components/map-icons";
 import { PinLayer, type MapPin } from "@/components/pin-layer";
+import { RouteLines } from "@/components/route-lines";
+import type { PlanJourney, SharedPlanStop } from "@/lib/api-client";
+import { unwrapPoints } from "@/lib/map-geography";
 
-interface MapPoint {
-    kind: "activity" | "lodging";
-    title: string;
-    latitude: number;
-    longitude: number;
-    thumbnailUrl?: string | null;
-    groupIndex: number;
-    itemIndex: number;
+export interface SharedMapStop {
+    /** Matches the stop's card in the list. */
+    key: string;
+    kind: "activity" | "stay";
+    stop: SharedPlanStop & { latitude: number; longitude: number };
 }
 
-function hasValidCoordinates(
-    item: { latitude?: number | null; longitude?: number | null },
-): item is { latitude: number; longitude: number } {
-    return typeof item.latitude === "number"
-        && typeof item.longitude === "number"
-        && Number.isFinite(item.latitude)
-        && Number.isFinite(item.longitude)
-        && item.latitude >= -90
-        && item.latitude <= 90
-        && item.longitude >= -180
-        && item.longitude <= 180;
+interface SharedPlanMapProps {
+    stops: SharedMapStop[];
+    journeys: PlanJourney[];
+    /** What to keep in view: the open item, or the whole plan. */
+    focusPoints: [number, number][];
+    openKey: string | null;
+    onOpen: (key: string) => void;
 }
 
-function collectPoints(plan: SharedPlan): MapPoint[] {
-    const points: MapPoint[] = [];
-    for (let gi = 0; gi < plan.groups.length; gi++) {
-        const group = plan.groups[gi];
-        for (let ai = 0; ai < group.activities.length; ai++) {
-            const item = group.activities[ai];
-            if (hasValidCoordinates(item)) {
-                points.push({
-                    kind: "activity",
-                    title: item.title || "Untitled activity",
-                    latitude: item.latitude,
-                    longitude: item.longitude,
-                    thumbnailUrl: item.thumbnail_url,
-                    groupIndex: gi,
-                    itemIndex: ai,
-                });
-            }
-        }
-        for (let li = 0; li < group.lodgings.length; li++) {
-            const item = group.lodgings[li];
-            if (hasValidCoordinates(item)) {
-                points.push({
-                    kind: "lodging",
-                    title: item.title || "Untitled stay",
-                    latitude: item.latitude,
-                    longitude: item.longitude,
-                    thumbnailUrl: item.thumbnail_url,
-                    groupIndex: gi,
-                    itemIndex: li,
-                });
-            }
-        }
-    }
-    return points;
+/** From this width the map has its own pane, so scrolling over it can zoom. */
+const OWN_PANE_QUERY = "(min-width: 1024px)";
+
+function fit(map: L.Map, points: [number, number][], animate: boolean) {
+    if (points.length === 0) return;
+    const { x, y } = map.getSize();
+    const options = { padding: [Math.min(100, x * 0.12), Math.min(100, y * 0.15)] as [number, number], maxZoom: 14 };
+    const bounds = L.latLngBounds(unwrapPoints(points, map.getCenter().lng));
+    if (animate) map.flyToBounds(bounds, { ...options, duration: 0.8 });
+    else map.fitBounds(bounds, { ...options, animate: false });
 }
 
-export default function SharedPlanMap({ plan }: { plan: SharedPlan }) {
+export default function SharedPlanMap({ stops, journeys, focusPoints, openKey, onOpen }: SharedPlanMapProps) {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const mapRef = useRef<L.Map | null>(null);
-    // Points are computed once; keeps the effect free of re-render churn.
-    const pointsRef = useRef<MapPoint[] | null>(null);
-    if (pointsRef.current === null) {
-        pointsRef.current = collectPoints(plan);
-    }
+    const pinsRef = useRef<PinLayer | null>(null);
+    const routesRef = useRef<RouteLines | null>(null);
+    const focusRef = useRef(focusPoints);
+    const fittedRef = useRef<[number, number][] | null>(null);
+    useEffect(() => { focusRef.current = focusPoints; }, [focusPoints]);
 
     useEffect(() => {
         const container = containerRef.current;
-        if (!container || mapRef.current) return;
+        if (!container) return;
 
         const map = L.map(container, {
             center: [39.5, -98.35],
             zoom: 4,
-            zoomControl: true,
+            minZoom: 2,
+            worldCopyJump: true,
+            zoomControl: false,
             scrollWheelZoom: false,
             attributionControl: false,
         });
+        L.control.zoom({ position: "bottomright" }).addTo(map);
         L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${process.env.NEXT_PUBLIC_CARTO_API_KEY ?? ""}`, {
             subdomains: "abcd",
             maxZoom: 19,
         }).addTo(map);
-
-        const points = pointsRef.current ?? [];
-        const bounds: [number, number][] = [];
-        const positions = unwrapPoints(points.map((point) => [point.latitude, point.longitude]));
-        bounds.push(...positions);
-        new PinLayer(map).setPins(points.map((point): MapPin => {
-            const cardId = `shared-stop-${point.groupIndex}-${point.kind}-${point.itemIndex}`;
-            const stop = { trip_id: 0, address: null, thumbnail_url: point.thumbnailUrl ?? null, title: point.title, description: null, latitude: point.latitude, longitude: point.longitude, cost: null };
-            return {
-                id: cardId,
-                kind: "stop",
-                stop: point.kind === "activity" ? "activity" : "stay",
-                label: point.title,
-                latitude: point.latitude,
-                longitude: point.longitude,
-                size: stopMarkerSize(stop),
-                icon: (offset) => point.kind === "activity"
-                    ? createActivityIcon({ ...stop, activity_id: 0, location: null }, false, offset)
-                    : createLodgingIcon({ ...stop, lodge_id: 0 }, false, offset),
-                onClick: () => {
-                    const card = document.getElementById(cardId);
-                    if (!card) return;
-                    card.scrollIntoView({ behavior: "smooth", block: "center" });
-                    card.classList.remove("shared-stop-highlight");
-                    void card.offsetWidth;
-                    card.classList.add("shared-stop-highlight");
-                    card.addEventListener("animationend", () => card.classList.remove("shared-stop-highlight"), { once: true });
-                },
-            };
-        }));
-
-        if (bounds.length > 0) {
-            const fitBounds = L.latLngBounds(bounds);
-            if (fitBounds.isValid()) {
-                map.fitBounds(fitBounds, { padding: [40, 40], maxZoom: 14 });
-            }
-        }
-
-        const resizeObserver = new ResizeObserver(() => map.invalidateSize({ pan: false }));
-        resizeObserver.observe(container);
-        const animationFrame = window.requestAnimationFrame(() => map.invalidateSize({ pan: false }));
+        fit(map, focusRef.current, false);
+        fittedRef.current = focusRef.current;
 
         mapRef.current = map;
+        pinsRef.current = new PinLayer(map);
+        routesRef.current = new RouteLines(map);
+
+        const resizeObserver = new ResizeObserver(() => {
+            if (window.matchMedia(OWN_PANE_QUERY).matches) map.scrollWheelZoom.enable();
+            else map.scrollWheelZoom.disable();
+            const before = map.getSize();
+            map.invalidateSize({ animate: false });
+            if (!before.equals(map.getSize())) fit(map, focusRef.current, false);
+        });
+        resizeObserver.observe(container);
+
         return () => {
-            window.cancelAnimationFrame(animationFrame);
             resizeObserver.disconnect();
             map.remove();
             mapRef.current = null;
+            pinsRef.current = null;
+            routesRef.current = null;
         };
     }, []);
 
-    return (
-        <div
-            ref={containerRef}
-            className="h-64 w-full overflow-hidden rounded-xl border border-stone-200 sm:h-72"
-        />
-    );
+    useEffect(() => { routesRef.current?.setJourneys(journeys); }, [journeys]);
+
+    useEffect(() => {
+        pinsRef.current?.setPins(stops.map(({ key, kind, stop }): MapPin => {
+            const active = key === openKey;
+            return {
+                id: key,
+                kind: "stop",
+                stop: kind,
+                label: [kind === "activity" ? "Activity" : "Stay", stop.title].filter(Boolean).join(", "),
+                className: "plan-stop-marker",
+                latitude: stop.latitude,
+                longitude: stop.longitude,
+                size: stopMarkerSize(stop, active),
+                active,
+                icon: (offset) => kind === "activity"
+                    ? createActivityIcon({ ...stop, trip_id: 0, activity_id: 0, location: null, description: null }, active, offset)
+                    : createLodgingIcon({ ...stop, trip_id: 0, lodge_id: 0, description: null }, active, offset),
+                onClick: () => onOpen(key),
+            };
+        }));
+    }, [stops, openKey, onOpen]);
+
+    useEffect(() => {
+        if (!mapRef.current || fittedRef.current === focusPoints) return;
+        fittedRef.current = focusPoints;
+        fit(mapRef.current, focusPoints, true);
+    }, [focusPoints]);
+
+    return <div ref={containerRef} className="isolate h-full w-full" />;
 }

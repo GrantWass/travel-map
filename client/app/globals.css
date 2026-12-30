@@ -131,16 +131,6 @@
 }
 .leaflet-bar a:hover { background: var(--secondary) !important; }
 
-/* Shared plan – marker click highlight */
-@keyframes stop-highlight {
-  0%   { box-shadow: 0 0 0 0 rgba(214, 158, 46, 0.5); }
-  70%  { box-shadow: 0 0 0 6px rgba(214, 158, 46, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(214, 158, 46, 0); }
-}
-.shared-stop-highlight {
-  animation: stop-highlight 0.8s ease-out;
-}
-
 /* Map pins: sized by zoom (--pin-scale), and only the visible part takes clicks. */
 .leaflet-pane .leaflet-marker-icon.map-pin.leaflet-interactive {
   pointer-events: none;

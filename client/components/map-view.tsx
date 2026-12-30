@@ -8,9 +8,10 @@ import "leaflet/dist/leaflet.css";
 import { useTripMapStore } from "@/stores/trip-map-store";
 import type { TripActivity, TripLodging, Trip } from "@/lib/api-types";
 import type { MapBounds, PlanJourney } from "@/lib/api-client";
-import { TRAVEL_COLOR, hasRouteCoordinates, journeyModeMeta, journeyTitle } from "@/lib/journeys";
 import { createTripIcon, createClusterIcon, createActivityIcon, createLodgingIcon, stopMarkerSize, tripMarkerSize } from "@/components/map-icons";
 import { PinLayer, type MapPin } from "@/components/pin-layer";
+import { RouteLines } from "@/components/route-lines";
+import { routePoints } from "@/lib/journeys";
 
 interface MapViewProps {
     onSelectTripById: (tripId: number | null) => void;
@@ -197,7 +198,7 @@ export default function MapView({
     const tripsByPinRef = useRef(new Map<string, Trip>());
     const onOpenCollectionItemRef = useRef(onOpenCollectionItem);
     useEffect(() => { onOpenCollectionItemRef.current = onOpenCollectionItem; }, [onOpenCollectionItem]);
-    const collectionRouteLinesRef = useRef<L.Polyline[]>([]);
+    const routeLinesRef = useRef<RouteLines | null>(null);
     const lastCollectionFitKeyRef = useRef<string | null>(null);
     const collectionPointsRef = useRef<[number, number][]>([]);
     const collectionFocusPointsRef = useRef(collectionFocusPoints);
@@ -294,14 +295,7 @@ export default function MapView({
             ), isInitialViewport);
             isInitialViewport = false;
         };
-        const alignRoutes = () => {
-            const reference = map.getCenter().lng;
-            for (const line of collectionRouteLinesRef.current) {
-                const points = (line.getLatLngs() as L.LatLng[]).map((p): [number, number] => [p.lat, p.lng]);
-                line.setLatLngs(unwrapPoints(points, reference));
-            }
-        };
-        map.on("moveend", alignRoutes);
+        routeLinesRef.current = new RouteLines(map);
         map.on("moveend", emitViewport);
         map.whenReady(emitViewport);
         map.on("contextmenu", (e: L.LeafletMouseEvent) => {
@@ -317,6 +311,7 @@ export default function MapView({
             map.remove();
             mapRef.current = null;
             pinLayerRef.current = null;
+            routeLinesRef.current = null;
             // A recreated map must refit the active selection (including Strict Mode remounts).
             lastFocusedLocationKeyRef.current = null;
             lastFocusedDetailKeyRef.current = null;
@@ -511,35 +506,16 @@ export default function MapView({
         const map = mapRef.current;
         if (!map) return;
 
-        collectionRouteLinesRef.current.forEach((line) => line.remove());
-        collectionRouteLinesRef.current = [];
+        routeLinesRef.current?.setJourneys(collectionJourneys ?? []);
 
         const activities = (collectionActivities ?? []).filter(hasCoordinates);
         const lodgings = (collectionLodgings ?? []).filter(hasCoordinates);
-        const routes = (collectionJourneys ?? []).filter((journey) => journey.mode !== "flight" && hasRouteCoordinates(journey));
-        if (activities.length === 0 && lodgings.length === 0 && routes.length === 0) {
-            lastCollectionFitKeyRef.current = null;
-            collectionPointsRef.current = [];
-            return;
-        }
-
-        const points = [...activities, ...lodgings].map((stop): [number, number] => [stop.latitude, stop.longitude]);
+        const stopPoints = [...activities, ...lodgings].map((stop): [number, number] => [stop.latitude, stop.longitude]);
+        const points = [...stopPoints, ...routePoints(collectionJourneys ?? [])];
         collectionPointsRef.current = points;
-
-        for (const journey of routes) {
-            if (!hasRouteCoordinates(journey)) continue;
-            const origin: [number, number] = [journey.origin_latitude, journey.origin_longitude];
-            const destination: [number, number] = [journey.destination_latitude, journey.destination_longitude];
-            const line = L.polyline(unwrapPoints([origin, destination], map.getCenter().lng), {
-                color: TRAVEL_COLOR,
-                weight: 4,
-                opacity: 0.85,
-                dashArray: "8 8",
-            })
-                .addTo(map)
-                .bindTooltip(`${journeyModeMeta(journey.mode).label}: ${journeyTitle(journey)}`);
-            collectionRouteLinesRef.current.push(line);
-            points.push(origin, destination);
+        if (points.length === 0) {
+            lastCollectionFitKeyRef.current = null;
+            return;
         }
 
         if (points.length > 0) {
