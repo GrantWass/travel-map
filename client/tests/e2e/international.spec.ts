@@ -174,9 +174,9 @@ test.describe("shared date-line plan", () => {
 
       // The same trip by the hour, still read only; a block leads back to its details.
       await panel.getByRole("button", { name: "Hours", exact: true }).click();
-      const block = panel.locator('[data-hours-day="2027-03-02"]').getByRole("button", { name: /Wat Pho/ });
+      const block = panel.locator('[data-itinerary-day="2027-03-02"]').getByRole("button", { name: /Wat Pho/ });
       await expect(block).toBeVisible();
-      await expect(panel.locator('[data-hours-day="2027-03-03"]').getByRole("button", { name: /Bangkok → Chiang Mai/ })).toContainText("→ 7:15a");
+      await expect(panel.locator('[data-itinerary-day="2027-03-03"]').getByRole("button", { name: /Bangkok → Chiang Mai/ })).toContainText("→ 7:15a");
       await expect(panel.locator("input")).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath(`shared-hours-${name}.png`) });
       await block.click();

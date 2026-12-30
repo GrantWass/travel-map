@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   BedDouble,
   CalendarDays,
@@ -25,14 +25,13 @@ import Modal from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import type { JourneyMode } from "@/lib/api-client";
 import { JOURNEY_ICONS } from "@/components/journey-form";
-import { TRAVEL_COLOR, journeyModeMeta } from "@/lib/journeys";
+import { TRAVEL_COLOR } from "@/lib/journeys";
+import { ItineraryBlock, ItineraryGrid, useItineraryGrid } from "@/components/itinerary-grid";
 import ItineraryDays, { type ItineraryDetails } from "@/components/itinerary-days";
 import ItineraryViewToggle, { type ItineraryView } from "@/components/itinerary-view-toggle";
-import { FOLD_HEIGHT, GUTTER, MAX_HOUR_HEIGHT, MIN_HOUR_HEIGHT, fittingDayCount } from "@/lib/itinerary-grid";
-import { formatHour, formatTime, minutesToTime, timeToMinutes } from "@/lib/itinerary-time";
-import TripDayWindow from "@/components/trip-day-window";
+import { formatTime, minutesToTime, timeToMinutes } from "@/lib/itinerary-time";
 import { MAX_TRIP_DAYS, addDays, daysInclusive, formatLongDay, formatShortDay, isoDay, listDays, parseIsoDay } from "@/lib/calendar-days";
-import { findConflicts, hourScale, itineraryDays, placeDatedTravel, quietOvernightHours, segmentsByDay, staysByDay, travelLegs, withEnd, withStart, withValidEnd } from "@/lib/itinerary-layout";
+import { findConflicts, itineraryDays, placeDatedTravel, travelLegs, withEnd, withStart, withValidEnd } from "@/lib/itinerary-layout";
 
 export interface PlanItinerarySource {
   sourceType: PlanItinerarySourceType;
@@ -131,6 +130,39 @@ function validTripDates(start: string, end: string) {
   return Boolean(start && end && end >= start && daysInclusive(start, end) <= MAX_TRIP_DAYS);
 }
 
+/** Drag, or use the arrow keys, to change when an item starts or ends. */
+function ResizeHandle({ edge, label, day, time, minute, onDrag, onNudge }: {
+  edge: "start" | "end";
+  label: string;
+  day: string;
+  time: string | null;
+  minute: number;
+  onDrag: (event: ReactPointerEvent<HTMLElement>) => void;
+  onNudge: (direction: -1 | 1) => void;
+}) {
+  return (
+    <span
+      role="slider"
+      tabIndex={0}
+      aria-label={`Adjust ${edge} for ${label}`}
+      aria-valuemin={0}
+      aria-valuemax={1439}
+      aria-valuenow={minute}
+      aria-valuetext={`${formatLongDay(day)} ${formatTime(time)}`}
+      onPointerDown={onDrag}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onNudge(event.key === "ArrowUp" ? -1 : 1);
+      }}
+      className={cn("absolute inset-x-1 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100", edge === "start" ? "-top-1.5" : "-bottom-1.5")}
+    >
+      <MoveVertical className="h-2.5 w-2.5" />
+    </span>
+  );
+}
+
 export default function PlanItinerary({ collectionName, sharedCollectionId, sources, defaultStartDate, defaultEndDate }: PlanItineraryProps) {
   const firstDay = defaultStartDate ?? isoDay(new Date());
   const [open, setOpen] = useState(false);
@@ -150,16 +182,11 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   const [error, setError] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(firstDay);
   const [endDate, setEndDate] = useState(defaultEndDate ?? isoDay(addDays(new Date(`${firstDay}T00:00:00`), 6)));
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const [viewport, setViewport] = useState({ width: 0, height: 0 });
-  const [firstVisibleDay, setFirstVisibleDay] = useState(0);
   /** Small screens only: the add/edit tray folds away so the calendar gets the height. */
   const [trayOpen, setTrayOpen] = useState(false);
-  const gridHeaderRef = useRef<HTMLDivElement>(null);
   const newTitleRef = useRef<HTMLInputElement>(null);
   const [dateError, setDateError] = useState<string | null>(null);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
-  const [showNight, setShowNight] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
@@ -276,7 +303,6 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     return !usedSources.has(`${source.sourceType}-${source.sourceId}`);
   });
   const selectedDraft = drafts.find((item) => item.key === selectedDraftKey) ?? null;
-  const timedSegmentsByDay = useMemo(() => segmentsByDay(drafts), [drafts]);
   const conflicts = findConflicts(drafts);
   const conflictKeys = new Set(conflicts.flatMap((conflict) => [conflict.a, conflict.b]));
   const draftTitle = (key: string) => {
@@ -294,7 +320,6 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     if (!source || travelLegs(source).length === 0) return null;
     return { day: true, time: Boolean(source.defaultTime) };
   };
-  const nightStays = useMemo(() => staysByDay(drafts), [drafts]);
   const scheduledCount = drafts.filter((item) => item.dayDate).length;
   const currentState = stateOf(drafts, startDate, endDate);
   const isDirty = savedState !== null && currentState !== savedState;
@@ -328,72 +353,29 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   const tripLength = startDate && endDate && endDate >= startDate ? daysInclusive(startDate, endDate) : 0;
   // Only the trip's own days, on one continuous timeline.
   const tripDays = useMemo(() => listDays(startDate, endDate), [endDate, startDate]);
-  const timelineWidth = Math.max(0, viewport.width - GUTTER);
-  const fittingDays = fittingDayCount(timelineWidth);
-  const showsWholeTrip = tripDays.length <= fittingDays;
-  const visibleDays = showsWholeTrip ? Math.max(1, tripDays.length) : fittingDays;
-  const dayWidth = timelineWidth / visibleDays;
-  const currentQuietHours = quietOvernightHours(drafts);
-  // Held still while dragging: hours opening up mid-drag would slide the grid out from under the pointer.
-  const settledQuietHours = useRef(currentQuietHours);
-  if (!draggingKey) settledQuietHours.current = currentQuietHours;
-  const quietHours = settledQuietHours.current;
-  const foldedHours = showNight ? [] : quietHours;
-  const openHours = 24 - foldedHours.reduce((total, run) => total + run.to - run.from, 0);
-  const hourHeight = Math.max(MIN_HOUR_HEIGHT, Math.min(MAX_HOUR_HEIGHT, Math.floor((viewport.height - foldedHours.length * FOLD_HEIGHT) / openHours)));
-  const scale = hourScale(foldedHours, hourHeight, FOLD_HEIGHT);
-  const selectedTimeTop = scale.toY(timeToMinutes(selectedTime));
+  const grid = useItineraryGrid({ days: tripDays, items: drafts, openDay: selectedDay, holdHours: draggingKey !== null });
+  const { scroller, viewportHeight, hourHeight, firstDay: firstVisibleDay, visibleDays } = grid;
+  const selectedTimeTop = grid.scale.toY(timeToMinutes(selectedTime));
   // Drags outlive the render that started them, so they read the live scale.
-  const gridScale = useRef(scale);
-  gridScale.current = scale;
+  const gridScale = useRef(grid.scale);
+  gridScale.current = grid.scale;
   const pointerMinute = (clientY: number, columnTop: number) => gridScale.current.toMinute(clientY - columnTop);
 
-  const itemsPerDay = useMemo(() => {
-    const counts = new Map<string, number>();
-    drafts.forEach((item) => { if (item.dayDate) counts.set(item.dayDate, (counts.get(item.dayDate) ?? 0) + 1); });
-    return counts;
-  }, [drafts]);
   const outsideDays = drafts
     .filter((item) => item.dayDate && tripDays.length > 0 && (item.dayDate < startDate || item.dayDate > endDate))
     .flatMap((item) => [item.dayDate!, item.endDayDate ?? item.dayDate!])
     .sort();
   const outsideCount = drafts.filter((item) => item.dayDate && tripDays.length > 0 && (item.dayDate < startDate || item.dayDate > endDate)).length;
 
-  useEffect(() => {
-    if (!scroller) return;
-    const measure = () => setViewport({
-      width: scroller.clientWidth,
-      height: scroller.clientHeight - (gridHeaderRef.current?.offsetHeight ?? 0),
-    });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(scroller);
-    if (gridHeaderRef.current) observer.observe(gridHeaderRef.current);
-    return () => observer.disconnect();
-  }, [scroller]);
-
-  // Open on the selected day, then hold the same first day when the screen resizes.
-  const positionedScroller = useRef<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    if (!scroller || timelineWidth === 0) return;
-    const opening = positionedScroller.current !== scroller;
-    positionedScroller.current = scroller;
-    if (opening) setFirstVisibleDay(0); // the scroll below reports any other day
-    const index = opening ? Math.max(0, tripDays.indexOf(selectedDay ?? "")) : firstVisibleDay;
-    scroller.scrollTo({ left: index * dayWidth, behavior: "instant" });
-    // Only a new scroller or a new column width should reposition the timeline.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scroller, dayWidth]);
-
   // The tray takes height from the calendar on small screens; don't let it cover the chosen time.
   useEffect(() => {
-    if (!scroller || !trayOpen || viewport.height <= 0) return;
-    if (selectedTimeTop < scroller.scrollTop || selectedTimeTop > scroller.scrollTop + viewport.height - hourHeight) {
-      scroller.scrollTo({ top: Math.max(0, selectedTimeTop - viewport.height / 3) });
+    if (!scroller || !trayOpen || viewportHeight <= 0) return;
+    if (selectedTimeTop < scroller.scrollTop || selectedTimeTop > scroller.scrollTop + viewportHeight - hourHeight) {
+      scroller.scrollTo({ top: Math.max(0, selectedTimeTop - viewportHeight / 3) });
     }
     // Only a height change can cover it; picking a time never should scroll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scroller, trayOpen, viewport.height]);
+  }, [scroller, trayOpen, viewportHeight]);
 
   /** Switch views without losing your place. */
   function switchView(next: ItineraryView) {
@@ -406,11 +388,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     setView(next);
   }
 
-  function trackScroll(element: HTMLDivElement) {
-    if (dayWidth <= 0) return;
-    const first = Math.round(element.scrollLeft / dayWidth);
-    if (first === firstVisibleDay) return;
-    setFirstVisibleDay(first);
+  function followScroll(first: number) {
     // What you add should land on a day you can see.
     const selected = tripDays.indexOf(selectedDay ?? "");
     if (!selectedDraftKey && (selected < first || selected >= first + visibleDays)) setSelectedDay(tripDays[first] ?? null);
@@ -419,7 +397,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
   function scrollToDay(day: string) {
     const index = tripDays.indexOf(day);
     if (index < 0 || (index >= firstVisibleDay && index < firstVisibleDay + visibleDays)) return;
-    scroller?.scrollTo({ left: index * dayWidth });
+    grid.slideTo(index);
   }
 
   function selectDraft(item: Draft, day: string) {
@@ -523,7 +501,7 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
     }
     setDateError(null);
     setSelectedDay(nextStart);
-    scroller?.scrollTo({ left: 0 });
+    grid.slideTo(0);
   }
 
   function resizeTime(item: Draft, edge: "start" | "end", event: ReactPointerEvent<HTMLElement>) {
@@ -709,108 +687,64 @@ export default function PlanItinerary({ collectionName, sharedCollectionId, sour
             ) : (
               <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {!showsWholeTrip && timelineWidth > 0 && (
-                    <TripDayWindow days={tripDays} busyDays={itemsPerDay} start={firstVisibleDay} span={visibleDays} onSlide={(day, glide) => scroller?.scrollTo({ left: day * dayWidth, behavior: glide ? "auto" : "instant" })} />
-                  )}
-
-                  <div
-                    ref={setScroller}
-                    data-testid="itinerary-timeline"
-                    onScroll={(event) => trackScroll(event.currentTarget)}
-                    className="min-h-0 flex-1 snap-x snap-proximity overflow-auto overscroll-contain scroll-smooth bg-background/40"
-                    style={{ scrollPaddingLeft: GUTTER }}
-                  >
-                    <div className="grid w-max min-w-full" style={{ gridTemplateColumns: `${GUTTER}px repeat(${Math.max(1, tripDays.length)}, ${showsWholeTrip ? "minmax(0, 1fr)" : `${dayWidth}px`})`, ...(showsWholeTrip ? { width: "100%" } : {}) }}>
-                      <div ref={gridHeaderRef} className="sticky top-0 z-40 col-span-full grid grid-cols-subgrid border-b border-border bg-card">
-                        <span className="sticky left-0 z-10 bg-card" />
-                        {tripDays.map((iso, index) => {
-                          const date = parseIsoDay(iso);
-                          const isToday = iso === isoDay(new Date());
-                          return (
-                            <button key={iso} type="button" onClick={() => { setSelectedDay(iso); setSelectedDraftKey(null); }} aria-pressed={selectedDay === iso} aria-label={formatLongDay(iso)} className={cn("flex min-w-0 snap-start items-center justify-center gap-1.5 border-l border-border/60 py-1.5 text-muted-foreground hover:bg-secondary/60", selectedDay === iso && "bg-primary/5 text-primary")}>
-                              <span className="text-[11px] font-semibold uppercase tracking-wide">{date.toLocaleDateString("en-US", { weekday: "short" })}</span>
-                              <span className={cn("flex h-7 min-w-7 items-center justify-center rounded-full px-1 text-sm font-semibold", isToday ? "bg-primary text-primary-foreground" : selectedDay !== iso && "text-foreground")}>{index === firstVisibleDay || date.getDate() === 1 ? date.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : date.getDate()}</span>
-                            </button>
-                          );
-                        })}
-                        <span className="sticky left-0 z-10 flex items-center justify-end border-t border-border/60 bg-card pr-2 text-[10px] font-medium text-muted-foreground">Stay</span>
-                        {tripDays.map((iso) => (
-                          <div key={`night-${iso}`} className="relative min-h-8 min-w-0 space-y-0.5 border-l border-t border-border/60 bg-stay/[0.04] p-1">
-                            <button type="button" onClick={() => { setSelectedDay(iso); setSelectedDraftKey(null); setTrayOpen(true); }} className="absolute inset-0" aria-label={`Select night of ${formatLongDay(iso)}`} />
-                            {(nightStays.get(iso) ?? []).map((item) => {
-                              const title = sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.title ?? item.title ?? "Stay";
-                              return <button key={item.key} type="button" onClick={() => selectDraft(item, iso)} className={cn("relative block w-full truncate rounded-md bg-stay px-1.5 py-1 text-left text-[11px] font-medium text-white shadow-sm", selectedDraftKey === item.key && "ring-2 ring-foreground/40")} title={title}>{title}</button>;
-                            })}
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="sticky left-0 z-30 col-start-1 row-start-2 bg-card" style={{ height: scale.height }}>
-                        {Array.from({ length: 24 }, (_, hour) => hour).map((hour) => {
-                          const run = quietHours.find(({ from }) => from === hour);
-                          const label = run ? `${formatTime(minutesToTime(run.from * 60))}–${formatTime(minutesToTime(run.to * 60))}` : "";
-                          if (run) return (
-                            <button key={hour} type="button" aria-expanded={showNight} aria-label={`${showNight ? "Fold away" : "Show"} quiet hours ${label}`} title={showNight ? "Fold away quiet hours" : "Show quiet hours"} onClick={() => setShowNight(!showNight)} className="absolute inset-x-0 flex items-center justify-end gap-0.5 whitespace-nowrap pr-1.5 text-[10px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground" style={{ top: scale.toY(hour * 60), height: FOLD_HEIGHT }}>
-                              <ChevronDown className={cn("h-3 w-3 flex-shrink-0 transition-transform", !showNight && "-rotate-90")} />{showNight ? formatHour(hour) : label}
-                            </button>
-                          );
-                          // The band already names the hour it ends on.
-                          if (foldedHours.some(({ from, to }) => hour > from && hour <= to)) return null;
-                          return <span key={hour} className={cn("absolute right-2 whitespace-nowrap text-[10px] text-muted-foreground", hour > 0 && "-translate-y-1/2")} style={{ top: scale.toY(hour * 60) }}>{formatHour(hour)}</span>;
-                        })}
-                      </div>
-                      <div aria-hidden="true" className="pointer-events-none relative row-start-2" style={{ gridColumn: "2 / -1" }}>
-                        {Array.from({ length: 23 }, (_, index) => index + 1)
-                          .filter((hour) => !foldedHours.some(({ from, to }) => hour > from && hour < to))
-                          .map((hour) => <span key={hour} className="absolute inset-x-0 border-t border-border/50" style={{ top: scale.toY(hour * 60) }} />)}
-                        {foldedHours.map((run) => <span key={run.from} className="absolute inset-x-0 bg-secondary/80" style={{ top: scale.toY(run.from * 60), height: FOLD_HEIGHT }} />)}
-                      </div>
-                      {tripDays.map((iso, dayNumber) => {
-                        const segments = timedSegmentsByDay.get(iso) ?? [];
-                        const now = new Date();
-                        const isToday = iso === isoDay(now);
-                        const nowMinutes = now.getHours() * 60 + now.getMinutes();
-                        return (
-                          <div
-                            key={`timeline-${iso}`}
-                            data-itinerary-day={iso}
-                            className={cn("relative min-w-0 border-l border-border/60", selectedDay === iso && "bg-primary/[0.03]")}
-                            style={{ height: scale.height, gridRow: 2, gridColumn: dayNumber + 2 }}
-                            onClick={(event) => {
-                              const rawMinute = pointerMinute(event.clientY, event.currentTarget.getBoundingClientRect().top);
-                              if (foldedHours.some(({ from, to }) => rawMinute >= from * 60 && rawMinute < to * 60)) {
-                                setShowNight(true);
-                                return;
-                              }
-                              setSelectedDay(iso);
-                              setSelectedTime(minutesToTime(Math.round(rawMinute / 15) * 15));
-                              setSelectedDraftKey(null);
-                              setTrayOpen(true);
-                              // With the side panel in view, a click is ready to type into.
-                              if (window.matchMedia("(min-width: 1024px)").matches) newTitleRef.current?.focus({ preventScroll: true });
-                            }}
-                          >
-                            {selectedDay === iso && !selectedDraft && <span className="pointer-events-none absolute inset-x-1 z-10 border-t-2 border-primary/60" style={{ top: selectedTimeTop }}><span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-primary" /></span>}
-                            {isToday && <span className="pointer-events-none absolute inset-x-0 z-20 border-t border-red-500" style={{ top: scale.toY(nowMinutes) }}><span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-red-500" /></span>}
+                  <ItineraryGrid
+                    grid={grid}
+                    stayTitle={(item) => draftTitle(item.key)}
+                    onOpenStay={selectDraft}
+                    onFirstDay={followScroll}
+                    selectedDay={selectedDay}
+                    selectedKey={selectedDraftKey}
+                    onSelectDay={(day) => { setSelectedDay(day); setSelectedDraftKey(null); }}
+                    onSelectNight={(day) => { setSelectedDay(day); setSelectedDraftKey(null); setTrayOpen(true); }}
+                    onSelectTime={(day, minute) => {
+                      setSelectedDay(day);
+                      setSelectedTime(minutesToTime(Math.round(minute / 15) * 15));
+                      setSelectedDraftKey(null);
+                      setTrayOpen(true);
+                      // With the side panel in view, a click is ready to type into.
+                      if (window.matchMedia("(min-width: 1024px)").matches) newTitleRef.current?.focus({ preventScroll: true });
+                    }}
+                    renderDay={(day, segments) => <>
+                      {selectedDay === day && !selectedDraft && <span className="pointer-events-none absolute inset-x-1 z-10 border-t-2 border-primary/60" style={{ top: selectedTimeTop }}><span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-primary" /></span>}
                       {segments.map((segment) => {
-                        const item = segment.item;
-                        const source = sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "");
-                        const top = scale.toY(segment.startMinute);
-                        const height = Math.max(22, scale.toY(segment.endMinute) - top);
-                        const mode = item.sourceType === "journey" ? sourceMap.get(`journey-${item.sourceId}`)?.journeyMode : undefined;
-                        const ModeIcon = mode ? JOURNEY_ICONS[mode] : null;
-                        const timeLabel = segment.isStart && segment.isEnd ? `${formatTime(item.startTime)}–${formatTime(item.endTime)}` : segment.isStart ? `${formatTime(item.startTime)} →` : segment.isEnd ? `→ ${formatTime(item.endTime)}` : "Continues";
-                        return <button key={`${item.key}-${iso}`} type="button" onPointerDown={(event) => moveTime(item, event)} onClick={(event) => { event.stopPropagation(); if (dragMoved.current) { dragMoved.current = false; return; } setSelectedTime(segment.isStart ? item.startTime ?? "09:00" : minutesToTime(segment.startMinute)); selectDraft(item, iso); }} className={cn("absolute z-10 flex touch-none flex-col items-stretch justify-start overflow-visible rounded-md border-l-[3px] px-1.5 py-1 text-left shadow-sm transition hover:brightness-95 active:cursor-grabbing", mode ? "text-white" : "border-activity-ink bg-activity/90 text-white", pinOf(item)?.time ? "cursor-pointer" : "cursor-grab active:cursor-grabbing", conflictKeys.has(item.key) && "ring-2 ring-amber-400", selectedDraftKey === item.key && "ring-2 ring-foreground/40 ring-offset-1", draggingKey === item.key && "z-30 scale-[1.02] opacity-80 shadow-lg")} style={{ top, height, left: `calc(${(segment.lane / segment.lanes) * 100}% + 2px)`, width: `calc(${100 / segment.lanes}% - 4px)`, ...(mode ? { backgroundColor: TRAVEL_COLOR, borderLeftColor: "rgba(0,0,0,0.25)" } : {}) }} title={`${pinOf(item)?.time ? "Booked time — edit the travel to change it" : pinOf(item) ? "Booked day — drag to change the time" : "Drag to reschedule"} · ${formatLongDay(item.dayDate!)} ${formatTime(item.startTime)} to ${formatLongDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)} · ${source?.title ?? item.title ?? "Item"}`}>
-                          {segment.isStart && <span role="slider" tabIndex={0} aria-label={`Adjust start for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.startTime)} aria-valuetext={`${formatLongDay(item.dayDate!)} ${formatTime(item.startTime)}`} onPointerDown={(event) => resizeTime(item, "start", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "start", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -top-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
-                          <span className="flex items-center gap-0.5 text-xs font-semibold leading-tight">{mode && ModeIcon && <ModeIcon className="mr-0.5 h-3.5 w-3.5 flex-shrink-0" aria-label={journeyModeMeta(mode).label} />}{pinOf(item) && <Pin className="h-2.5 w-2.5 flex-shrink-0" aria-label="Booked" />}{conflictKeys.has(item.key) && <AlertTriangle className="h-2.5 w-2.5 flex-shrink-0 text-amber-200" aria-label="Overlaps" />}<span className={height >= 56 ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate"}>{source?.title ?? item.title}</span></span><span className={cn("block truncate text-[11px] opacity-90", height < 36 && "hidden")}>{timeLabel}</span>
-                          {segment.isEnd && <span role="slider" tabIndex={0} aria-label={`Adjust end for ${source?.title ?? item.title ?? "activity"}`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={timeToMinutes(item.endTime, timeToMinutes(item.startTime) + 60)} aria-valuetext={`${formatLongDay(item.endDayDate ?? item.dayDate!)} ${formatTime(item.endTime)}`} onPointerDown={(event) => resizeTime(item, "end", event)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); nudgeTime(item, "end", event.key === "ArrowUp" ? -1 : 1); } }} className="absolute inset-x-1 -bottom-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center rounded-full bg-black/15 opacity-0 transition-opacity hover:opacity-100 focus:opacity-100"><MoveVertical className="h-2.5 w-2.5" /></span>}
-                        </button>;
-                      })}
-                          </div>
+                        const { item } = segment;
+                        const pin = pinOf(item);
+                        const label = draftTitle(item.key);
+                        const endDay = item.endDayDate ?? item.dayDate!;
+                        return (
+                          <ItineraryBlock
+                            key={item.key}
+                            segment={segment}
+                            scale={grid.scale}
+                            label={label}
+                            journeyMode={sourceMap.get(sourceKey(item.sourceType, item.sourceId) ?? "")?.journeyMode}
+                            badges={<>
+                              {pin && <Pin className="h-2.5 w-2.5 flex-shrink-0" aria-label="Booked" />}
+                              {conflictKeys.has(item.key) && <AlertTriangle className="h-2.5 w-2.5 flex-shrink-0 text-amber-200" aria-label="Overlaps" />}
+                            </>}
+                            title={`${pin?.time ? "Booked time — edit the travel to change it" : pin ? "Booked day — drag to change the time" : "Drag to reschedule"} · ${formatLongDay(item.dayDate!)} ${formatTime(item.startTime)} to ${formatLongDay(endDay)} ${formatTime(item.endTime)} · ${label}`}
+                            onPointerDown={(event) => moveTime(item, event)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (dragMoved.current) { dragMoved.current = false; return; }
+                              setSelectedTime(segment.isStart ? item.startTime ?? "09:00" : minutesToTime(segment.startMinute));
+                              selectDraft(item, day);
+                            }}
+                            className={cn(
+                              "touch-none overflow-visible active:cursor-grabbing",
+                              pin?.time ? "cursor-pointer" : "cursor-grab",
+                              conflictKeys.has(item.key) && "ring-2 ring-amber-400",
+                              selectedDraftKey === item.key && "ring-2 ring-foreground/40 ring-offset-1",
+                              draggingKey === item.key && "z-30 scale-[1.02] opacity-80 shadow-lg",
+                            )}
+                          >
+                            {segment.isStart && <ResizeHandle edge="start" label={label} day={item.dayDate!} time={item.startTime} minute={timeToMinutes(item.startTime)} onDrag={(event) => resizeTime(item, "start", event)} onNudge={(direction) => nudgeTime(item, "start", direction)} />}
+                            {segment.isEnd && <ResizeHandle edge="end" label={label} day={endDay} time={item.endTime} minute={timeToMinutes(item.endTime, timeToMinutes(item.startTime) + 60)} onDrag={(event) => resizeTime(item, "end", event)} onNudge={(direction) => nudgeTime(item, "end", direction)} />}
+                          </ItineraryBlock>
                         );
                       })}
-                    </div>
-                  </div>
+                    </>}
+                  />
                 </div>
 
                 <section aria-label="Add and edit" className="flex flex-shrink-0 flex-col border-t border-border bg-card lg:w-80 lg:border-l lg:border-t-0">
